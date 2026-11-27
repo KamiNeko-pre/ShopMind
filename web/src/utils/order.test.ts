@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ORDER_PROGRESS_STEPS,
   ORDER_STATUSES,
+  calculateCheckoutTotal,
   getOrderDiscountAmount,
   getOrderFinalPrice,
   getOrderStatusColor,
@@ -73,5 +74,11 @@ describe('order utilities', () => {
     // Falls back to total_price when neither discount nor final_price is present
     expect(getOrderFinalPrice({ total_price: 120 })).toBe(120)
     expect(getOrderDiscountAmount({ total_price: 120 })).toBe(0)
+  })
+
+  it('computes checkout total without adding hidden shipping fees below $50', () => {
+    expect(calculateCheckoutTotal(25)).toBe(25)
+    expect(calculateCheckoutTotal(49.99, 10)).toBeCloseTo(39.99, 2)
+    expect(calculateCheckoutTotal(20, 30)).toBe(0)
   })
 })

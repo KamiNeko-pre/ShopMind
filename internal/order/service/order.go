@@ -39,6 +39,10 @@ type OrderService interface {
 	GetMyOrders(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error)
 	GetAllOrders(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error)
 	CancelOrder(ctx context.Context, orderID, userID string) (*model.Order, error)
+	// CancelUnpaidOrderSystem cancels an unpaid order on behalf of a system trigger (e.g.
+	// payment webhook) without ownership checks, releasing active stock reservations
+	// atomically. Idempotent for already-cancelled orders; rejects paid/fulfilled orders.
+	CancelUnpaidOrderSystem(ctx context.Context, orderID string) (*model.Order, error)
 	UpdateOrderStatus(ctx context.Context, orderID string, status model.OrderStatus) (*model.Order, error)
 	// MarkOrderPaid commits the order's stock reservations and flips its status to paid. Idempotent
 	// per order: a second call on an already-paid order is a no-op.
@@ -377,6 +381,41 @@ func (s *orderService) CancelOrder(ctx context.Context, orderID, userID string) 
 		lockedOrder.Status = model.OrderStatusCancelled
 		if err := txOrderRepo.UpdateOrder(ctx, lockedOrder); err != nil {
 			return err
+		}
+		order = lockedOrder
+		return nil
+	})
+	if txErr != nil {
+		return nil, txErr
+	}
+	return order, nil
+}
+
+func (s *orderService) CancelUnpaidOrderSystem(ctx context.Context, orderID string) (*model.Order, error) {
+	var order *model.Order
+	txErr := s.db.RunInTx(ctx, func(txDB dbs.Database) error {
+		txOrderRepo, txProductRepo, txReservationRepo, _ := s.txRepos(txDB)
+
+		lockedOrder, err := txOrderRepo.GetOrderByIDForUpdate(ctx, orderID)
+		if err != nil {
+			return fmt.Errorf("lock order %s: %w", orderID, err)
+		}
+		if lockedOrder.Status == model.OrderStatusCancelled {
+			order = lockedOrder
+			return nil
+		}
+		switch lockedOrder.Status {
+		case model.OrderStatusNew, model.OrderStatusPendingPayment, model.OrderStatusPaymentFailed:
+		default:
+			return apperror.ErrInvalidStatus
+		}
+
+		if err := releaseActiveReservationsWithRepos(ctx, txProductRepo, txReservationRepo, lockedOrder.ID); err != nil {
+			return fmt.Errorf("release reservations for order %s: %w", lockedOrder.ID, err)
+		}
+		lockedOrder.Status = model.OrderStatusCancelled
+		if err := txOrderRepo.UpdateOrder(ctx, lockedOrder); err != nil {
+			return fmt.Errorf("update order %s: %w", lockedOrder.ID, err)
 		}
 		order = lockedOrder
 		return nil

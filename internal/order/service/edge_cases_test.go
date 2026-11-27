@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quangdangfit/gocommon/logger"
 	"github.com/quangdangfit/gocommon/validation"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -15,14 +14,12 @@ import (
 	"goshop/internal/order/model"
 	orderMocks "goshop/internal/order/repository/mocks"
 	serviceMocks "goshop/internal/order/service/mocks"
-	"goshop/pkg/config"
 	"goshop/pkg/dbs"
 	dbsMocks "goshop/pkg/dbs/mocks"
 	notifMocks "goshop/pkg/notification/mocks"
 )
 
 func newEdgeFixture(t *testing.T) (OrderService, *orderMocks.OrderRepository, *orderMocks.ProductRepository, *orderMocks.UserRepository, *orderMocks.ReservationRepository, *notifMocks.Notifier) {
-	logger.Initialize(config.ProductionEnv)
 	db := dbsMocks.NewDatabase(t)
 	repo := orderMocks.NewOrderRepository(t)
 	productRepo := orderMocks.NewProductRepository(t)

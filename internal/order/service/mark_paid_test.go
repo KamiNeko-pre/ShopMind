@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quangdangfit/gocommon/logger"
 	"github.com/quangdangfit/gocommon/validation"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -15,7 +14,6 @@ import (
 	"goshop/internal/order/model"
 	orderMocks "goshop/internal/order/repository/mocks"
 	serviceMocks "goshop/internal/order/service/mocks"
-	"goshop/pkg/config"
 	"goshop/pkg/dbs"
 	dbsMocks "goshop/pkg/dbs/mocks"
 	"goshop/pkg/eventbus"
@@ -35,7 +33,6 @@ type markPaidFixture struct {
 
 func newMarkPaidFixture(t *testing.T) *markPaidFixture {
 	t.Helper()
-	logger.Initialize(config.ProductionEnv)
 	db := dbsMocks.NewDatabase(t)
 	repo := orderMocks.NewOrderRepository(t)
 	productRepo := orderMocks.NewProductRepository(t)
@@ -199,7 +196,6 @@ func TestMarkOrderPaid_CommitReservationFails(t *testing.T) {
 }
 
 func TestMarkOrderPaid_FallsBackToDefaultBus(t *testing.T) {
-	logger.Initialize(config.ProductionEnv)
 	defaultBus := eventbus.New()
 	eventbus.SetDefault(defaultBus)
 	t.Cleanup(func() { eventbus.SetDefault(eventbus.New()) })

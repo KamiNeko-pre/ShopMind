@@ -8,6 +8,7 @@ import { ordersApi } from '@/api/orders'
 import { addressesApi } from '@/api/addresses'
 import { couponsApi } from '@/api/coupons'
 import LoadingSpinner from '@/components/LoadingSpinner'
+import { calculateCheckoutTotal } from '@/utils/order'
 import type { Address, Coupon } from '@/types'
 
 export default function CheckoutPage() {
@@ -90,8 +91,7 @@ export default function CheckoutPage() {
       : appliedCoupon.discount_value
     : 0
 
-  const shipping = subtotal >= 50 ? 0 : 5.99
-  const total = Math.max(0, subtotal - discount) + shipping
+  const total = calculateCheckoutTotal(subtotal, discount)
 
   const handlePlaceOrder = () => {
     if (lines.length === 0) {
@@ -339,9 +339,7 @@ export default function CheckoutPage() {
               )}
               <div className="flex justify-between text-gray-600">
                 <span>Shipping</span>
-                <span className={shipping === 0 ? 'text-green-600' : ''}>
-                  {shipping === 0 ? 'Free' : `$${shipping.toFixed(2)}`}
-                </span>
+                <span className="text-green-600">Free</span>
               </div>
               <div className="border-t border-gray-100 pt-2 flex justify-between font-bold text-gray-900 text-base">
                 <span>Total</span>

@@ -1,0 +1,51 @@
+# Local development configuration template.
+# Copy to config.dev.yaml (ignored by git) and adjust local values.
+# Never commit real secrets or API keys.
+
+environment: development
+http_port: 8888
+grpc_port: 8889
+auth_secret: dev_auth_secret_change_me
+
+database_uri: postgres://postgres:1234@localhost:5432/goshop?sslmode=disable
+
+redis_uri: localhost:6379
+redis_password:
+redis_db: 0
+
+# CORS / rate limiting (rate_limit_requests: 0 disables rate limiting for local benchmarks/evals)
+cors_allowed_origins: "*"
+rate_limit_requests: 0
+rate_limit_window_seconds: 60
+
+# Auth mode: "jwt" (default) or "oidc"
+auth_mode: jwt
+frontend_base_url: http://localhost:5173
+
+# Stripe test placeholders
+stripe_secret_key: sk_test_placeholder
+stripe_webhook_secret: whsec_placeholder
+stripe_publishable_key: pk_test_placeholder
+stripe_api_base:
+
+# SMTP (e.g. MailHog in local dev)
+smtp_host: localhost
+smtp_port: 1025
+smtp_user:
+smtp_password:
+email_from: no-reply@goshop.local
+
+# Phase 1+ LLM / Embedding / GoRelay placeholders (uncomment and fill locally in config.dev.yaml)
+# llm_primary_base_url: https://api.openai.com/v1
+# llm_primary_api_key: sk-placeholder
+# llm_primary_model: gpt-4o-mini
+# llm_fallback_base_url:
+# llm_fallback_api_key:
+# llm_fallback_model:
+# embedding_base_url: https://api.openai.com/v1
+# embedding_api_key: sk-placeholder
+# embedding_model: text-embedding-3-small
+# gorelay_mcp_endpoint: http://127.0.0.1:18080/mcp/v3
+# gorelay_bearer_token:
+# gorelay_timeout_ms: 8000
+# gorelay_snapshot_dir: scripts/eval/snapshots

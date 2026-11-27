@@ -79,3 +79,7 @@ export function getOrderDiscountAmount(
   }
   return 0
 }
+
+export function calculateCheckoutTotal(subtotal: number, discount = 0): number {
+  return Math.max(0, subtotal - discount)
+}

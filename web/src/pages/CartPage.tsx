@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 
 import { useCart } from '@/hooks/useCart'
+import { calculateCheckoutTotal } from '@/utils/order'
 
 export default function CartPage() {
   const navigate = useNavigate()
@@ -113,19 +114,13 @@ export default function CartPage() {
               </div>
               <div className="flex justify-between text-gray-600">
                 <span>Shipping</span>
-                <span className="text-green-600">{subtotal >= 50 ? 'Free' : '$5.99'}</span>
+                <span className="text-green-600">Free</span>
               </div>
               <div className="border-t border-gray-100 pt-2 flex justify-between font-bold text-gray-900 text-base">
                 <span>Total</span>
-                <span>${(subtotal >= 50 ? subtotal : subtotal + 5.99).toFixed(2)}</span>
+                <span>${calculateCheckoutTotal(subtotal).toFixed(2)}</span>
               </div>
             </div>
-
-            {subtotal < 50 && (
-              <p className="text-xs text-gray-500 mb-3 bg-gray-50 px-3 py-2 rounded-lg">
-                Add ${(50 - subtotal).toFixed(2)} more for free shipping!
-              </p>
-            )}
 
             <button
               onClick={() => navigate('/checkout')}

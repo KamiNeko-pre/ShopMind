@@ -90,6 +90,7 @@ fabric.properties
 .history
 
 /config.yaml
+/config.dev.yaml
 vendor/
 
 /web/node_modules/*

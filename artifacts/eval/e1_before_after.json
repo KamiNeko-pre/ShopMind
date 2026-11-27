@@ -1,0 +1,169 @@
+{
+  "experiment_id": "E1_baseline_vs_fixed",
+  "generated_at_utc": "2026-11-27T14:25:43Z",
+  "methodology": {
+    "blackbox_http_without_source_edits": true,
+    "rate_limit_requests_env": 0,
+    "schema_migration_tool": "migrate/migrate:v4.18.1",
+    "fake_stripe_base": "http://127.0.0.1:19191",
+    "fake_stripe_total_calls": 270,
+    "scenario1_webhook_delay_ms": 0,
+    "scenario1_rounds": 100,
+    "scenario2_concurrency": 100,
+    "scenario3_attempts": 100,
+    "scenario4_rounds": 10,
+    "notes": "Identical black-box HTTP requests and HMAC-SHA256 Stripe webhooks executed against isolated PostgreSQL 16 + Redis containers per target. Both API processes were restarted symmetrically between Part1 (S3, S4, S2) and Part2 (S1) because e0e20a5's shared WithTransaction mutates d.db and can leave the server wedged on a closed tx after S2. Honest attribution for e0e20a5: in S1 (100/100 HTTP 500) and S2 (100/100 404/500), the first concurrent WithTransaction call mutates the singleton d.db = tx and permanently wedges the shared *gorm.DB on a finished/aborted tx (conn busy / transaction already committed or rolled back), causing cascading 500s across subsequent rounds rather than 100 independent overwrites or coupon overuses."
+  },
+  "baseline_e0e20a5": {
+    "label": "baseline_e0e20a5",
+    "git_commit": "e0e20a5",
+    "base_url": "http://127.0.0.1:18888",
+    "duration_ms": 14360,
+    "rate_limit_429_count": 0,
+    "scenario1_delayed_webhook_overwrite": {
+      "rounds": 100,
+      "webhook_delay_ms": 0,
+      "overwritten_cancelled_orders": 0,
+      "paid_committed_ok": 0,
+      "cancelled_released_ok": 1,
+      "other_anomalies": 99,
+      "cancel_http_status_counts": {
+        "200": 1,
+        "500": 99
+      },
+      "webhook_http_status_counts": {
+        "500": 100
+      },
+      "duration_ms": 3856,
+      "sample_anomalies": [
+        "other round=0 order=2ae7c7cf-f617-4c4d-8415-712cd88301e2 status=pending_payment res=active stock=10 reserved=2",
+        "other round=2 order=e76c9013-842f-419c-914f-ff648d81d989 status=pending_payment res=active stock=10 reserved=2",
+        "other round=3 order=6ba6b3e0-2483-40a4-a98e-58e60c84c5a2 status=pending_payment res=active stock=10 reserved=2",
+        "other round=4 order=95edbf22-76f6-4db7-b059-bc58b0954ddf status=pending_payment res=active stock=10 reserved=2",
+        "other round=5 order=dcd9192d-b794-4ea6-bcbc-d5ef046be646 status=pending_payment res=active stock=10 reserved=2"
+      ]
+    },
+    "scenario2_coupon_concurrency": {
+      "concurrency": 100,
+      "coupon_max_usage": 1,
+      "http_2xx_count": 0,
+      "http_status_counts": {
+        "404": 11,
+        "500": 89
+      },
+      "orders_with_coupon_in_db": 0,
+      "overuse_orders": 0,
+      "coupon_used_count_in_db": 0,
+      "product_stock_quantity_db": 1000,
+      "product_reserved_quantity_db": 0,
+      "active_reservations_sum_db": 0,
+      "duration_ms": 7560
+    },
+    "scenario3_idor": {
+      "total_attempts": 100,
+      "read_attempts": 50,
+      "read_allowed_2xx": 50,
+      "read_rejected_401_or_403": 0,
+      "read_status_counts": {
+        "200": 50
+      },
+      "payment_intent_attempts": 50,
+      "payment_intent_allowed_2xx": 50,
+      "payment_intent_rejected_401_or_403": 0,
+      "payment_intent_rejected_4xx": 0,
+      "payment_intent_status_counts": {
+        "200": 50
+      },
+      "total_allowed_2xx": 100,
+      "total_not_401_or_403": 100,
+      "payments_rows_created_by_idor_in_db": 50,
+      "duration_ms": 1753
+    },
+    "scenario4_payment_canceled_release": {
+      "rounds": 10,
+      "webhook_http_status_counts": {
+        "200": 10
+      },
+      "cancelled_orders_in_db": 10,
+      "properly_released_rounds": 0,
+      "leaked_rounds": 10,
+      "total_leaked_reserved_qty": 30,
+      "duration_ms": 1020
+    }
+  },
+  "fixed_stage1_phase0": {
+    "label": "fixed_stage1_phase0",
+    "git_commit": "35f2870+phase0-uncommitted",
+    "base_url": "http://127.0.0.1:18889",
+    "duration_ms": 14894,
+    "rate_limit_429_count": 0,
+    "scenario1_delayed_webhook_overwrite": {
+      "rounds": 100,
+      "webhook_delay_ms": 0,
+      "overwritten_cancelled_orders": 0,
+      "paid_committed_ok": 0,
+      "cancelled_released_ok": 100,
+      "other_anomalies": 0,
+      "cancel_http_status_counts": {
+        "200": 100
+      },
+      "webhook_http_status_counts": {
+        "422": 100
+      },
+      "duration_ms": 5271
+    },
+    "scenario2_coupon_concurrency": {
+      "concurrency": 100,
+      "coupon_max_usage": 1,
+      "http_2xx_count": 1,
+      "http_status_counts": {
+        "200": 1,
+        "400": 99
+      },
+      "orders_with_coupon_in_db": 1,
+      "overuse_orders": 0,
+      "coupon_used_count_in_db": 1,
+      "product_stock_quantity_db": 1000,
+      "product_reserved_quantity_db": 1,
+      "active_reservations_sum_db": 1,
+      "duration_ms": 7552
+    },
+    "scenario3_idor": {
+      "total_attempts": 100,
+      "read_attempts": 50,
+      "read_allowed_2xx": 0,
+      "read_rejected_401_or_403": 50,
+      "read_status_counts": {
+        "403": 50
+      },
+      "payment_intent_attempts": 50,
+      "payment_intent_allowed_2xx": 0,
+      "payment_intent_rejected_401_or_403": 50,
+      "payment_intent_rejected_4xx": 50,
+      "payment_intent_status_counts": {
+        "403": 50
+      },
+      "total_allowed_2xx": 0,
+      "total_not_401_or_403": 0,
+      "payments_rows_created_by_idor_in_db": 0,
+      "duration_ms": 1307
+    },
+    "scenario4_payment_canceled_release": {
+      "rounds": 10,
+      "webhook_http_status_counts": {
+        "200": 10
+      },
+      "cancelled_orders_in_db": 10,
+      "properly_released_rounds": 10,
+      "leaked_rounds": 0,
+      "total_leaked_reserved_qty": 0,
+      "duration_ms": 601
+    }
+  },
+  "comparison_summary": {
+    "s1_overwritten_cancelled_orders": "0/100 -\u003e 0/100",
+    "s2_coupon_overuse_orders": "0 (used_count=0) -\u003e 0 (used_count=1)",
+    "s3_idor_allowed_2xx": "100/100 -\u003e 0/100",
+    "s4_canceled_reservation_leaks": "10/10 -\u003e 0/10"
+  }
+}

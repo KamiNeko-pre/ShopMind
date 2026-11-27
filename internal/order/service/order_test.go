@@ -10,6 +10,7 @@ import (
 	"github.com/quangdangfit/gocommon/validation"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
+	"gorm.io/gorm"
 
 	"goshop/internal/order/domain"
 	"goshop/internal/order/model"
@@ -35,9 +36,11 @@ type OrderServiceTestSuite struct {
 	service             OrderService
 }
 
-func (suite *OrderServiceTestSuite) SetupTest() {
+func init() {
 	logger.Initialize(config.ProductionEnv)
+}
 
+func (suite *OrderServiceTestSuite) SetupTest() {
 	validator := validation.New()
 	suite.mockDB = dbsMocks.NewDatabase(suite.T())
 	suite.mockRepo = orderMocks.NewOrderRepository(suite.T())
@@ -537,4 +540,133 @@ func (suite *OrderServiceTestSuite) TestGetAllOrders() {
 	suite.NoError(err)
 	suite.Len(orders, 1)
 	suite.Equal(int64(1), pg.Total)
+}
+
+func (suite *OrderServiceTestSuite) TestCancelUnpaidOrderSystem() {
+	tests := []struct {
+		name      string
+		setup     func()
+		wantErr   bool
+		wantErrIs error
+	}{
+		{
+			name: "Success pending_payment releases active reservations",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusPendingPayment}, nil).Once()
+				suite.mockReservationRepo.On("FindActiveByOrderID", mock.Anything, "orderID").
+					Return([]*model.StockReservation{{ID: "r1", ProductID: "p1", Quantity: 3}}, nil).Once()
+				suite.mockProductRepo.On("ReleaseReservation", mock.Anything, "p1", 3).Return(nil).Once()
+				suite.mockReservationRepo.On("UpdateStatus", mock.Anything, []string{"r1"}, model.ReservationStatusReleased).
+					Return(nil).Once()
+				suite.mockRepo.On("UpdateOrder", mock.Anything, &model.Order{
+					ID: "orderID", UserID: "userID", Status: model.OrderStatusCancelled,
+				}).Return(nil).Once()
+			},
+		},
+		{
+			name: "Success new releases active reservations",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusNew}, nil).Once()
+				suite.mockReservationRepo.On("FindActiveByOrderID", mock.Anything, "orderID").
+					Return([]*model.StockReservation{{ID: "r1", ProductID: "p1", Quantity: 2}}, nil).Once()
+				suite.mockProductRepo.On("ReleaseReservation", mock.Anything, "p1", 2).Return(nil).Once()
+				suite.mockReservationRepo.On("UpdateStatus", mock.Anything, []string{"r1"}, model.ReservationStatusReleased).
+					Return(nil).Once()
+				suite.mockRepo.On("UpdateOrder", mock.Anything, &model.Order{
+					ID: "orderID", UserID: "userID", Status: model.OrderStatusCancelled,
+				}).Return(nil).Once()
+			},
+		},
+		{
+			name: "Success payment_failed releases active reservations",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusPaymentFailed}, nil).Once()
+				suite.mockReservationRepo.On("FindActiveByOrderID", mock.Anything, "orderID").
+					Return([]*model.StockReservation{{ID: "r1", ProductID: "p1", Quantity: 1}}, nil).Once()
+				suite.mockProductRepo.On("ReleaseReservation", mock.Anything, "p1", 1).Return(nil).Once()
+				suite.mockReservationRepo.On("UpdateStatus", mock.Anything, []string{"r1"}, model.ReservationStatusReleased).
+					Return(nil).Once()
+				suite.mockRepo.On("UpdateOrder", mock.Anything, &model.Order{
+					ID: "orderID", UserID: "userID", Status: model.OrderStatusCancelled,
+				}).Return(nil).Once()
+			},
+		},
+		{
+			name: "Not found",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(nil, gorm.ErrRecordNotFound).Once()
+			},
+			wantErr:   true,
+			wantErrIs: gorm.ErrRecordNotFound,
+		},
+		{
+			name: "Idempotent when already cancelled",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusCancelled}, nil).Once()
+			},
+		},
+		{
+			name: "Rejects paid order",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusPaid}, nil).Once()
+			},
+			wantErr:   true,
+			wantErrIs: apperror.ErrInvalidStatus,
+		},
+		{
+			name: "Rejects in-progress order",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusInProgress}, nil).Once()
+			},
+			wantErr:   true,
+			wantErrIs: apperror.ErrInvalidStatus,
+		},
+		{
+			name: "Rejects done order",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusDone}, nil).Once()
+			},
+			wantErr:   true,
+			wantErrIs: apperror.ErrInvalidStatus,
+		},
+		{
+			name: "ReleaseReservation error propagates",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusPendingPayment}, nil).Once()
+				suite.mockReservationRepo.On("FindActiveByOrderID", mock.Anything, "orderID").
+					Return([]*model.StockReservation{{ID: "r1", ProductID: "p1", Quantity: 2}}, nil).Once()
+				suite.mockProductRepo.On("ReleaseReservation", mock.Anything, "p1", 2).
+					Return(errors.New("release failed")).Once()
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
+			tc.setup()
+			order, err := suite.service.CancelUnpaidOrderSystem(context.Background(), "orderID")
+			if tc.wantErr {
+				suite.Nil(order)
+				suite.Error(err)
+				if tc.wantErrIs != nil {
+					suite.ErrorIs(err, tc.wantErrIs)
+				}
+			} else {
+				suite.NoError(err)
+				suite.NotNil(order)
+				suite.Equal(model.OrderStatusCancelled, order.Status)
+			}
+		})
+	}
 }

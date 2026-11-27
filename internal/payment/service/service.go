@@ -162,13 +162,17 @@ func (s *paymentService) HandleWebhook(ctx context.Context, payload []byte, sign
 			return err
 		}
 	case payment.EventPaymentCanceled:
-		// Customer or system aborted the intent. Cancel the order and let the sweeper / order
-		// flow release any remaining stock reservations.
-		rec.Status = model.PaymentStatusCanceled
-		if err := s.repo.Update(ctx, rec); err != nil {
+		// Reject late/out-of-order cancellation for already-succeeded payments before touching
+		// either table, and cancel the order + release reservations before marking the payment
+		// record canceled so a downstream rejection never leaves a split-brain state.
+		if rec.Status == model.PaymentStatusSucceeded {
+			return apperror.ErrInvalidStatus
+		}
+		if _, err := s.orderService.CancelUnpaidOrderSystem(ctx, event.OrderID); err != nil {
 			return err
 		}
-		if _, err := s.orderService.UpdateOrderStatus(ctx, event.OrderID, orderModel.OrderStatusCancelled); err != nil {
+		rec.Status = model.PaymentStatusCanceled
+		if err := s.repo.Update(ctx, rec); err != nil {
 			return err
 		}
 	case payment.EventPaymentProcessing:

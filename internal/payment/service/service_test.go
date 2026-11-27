@@ -265,8 +265,9 @@ func newWebhookSvc(t *testing.T, evt payment.EventType) (PaymentService, *stubRe
 // so an Update failure short-circuits before any orderService call.
 func TestHandleWebhook_PerEventType(t *testing.T) {
 	const (
-		osvcMarkPaid = "MarkOrderPaid"
-		osvcUpdate   = "UpdateOrderStatus"
+		osvcMarkPaid     = "MarkOrderPaid"
+		osvcUpdate       = "UpdateOrderStatus"
+		osvcCancelSystem = "CancelUnpaidOrderSystem"
 	)
 	type osvcCall struct {
 		method    string
@@ -288,9 +289,9 @@ func TestHandleWebhook_PerEventType(t *testing.T) {
 		{"failed_update_error", payment.EventPaymentFailed, true, nil, true},
 		{"failed_order_update_error", payment.EventPaymentFailed, false, &osvcCall{method: osvcUpdate, newStatus: orderModel.OrderStatusPaymentFailed, returnErr: true}, true},
 
-		{"canceled_happy", payment.EventPaymentCanceled, false, &osvcCall{method: osvcUpdate, newStatus: orderModel.OrderStatusCancelled}, false},
-		{"canceled_update_error", payment.EventPaymentCanceled, true, nil, true},
-		{"canceled_order_update_error", payment.EventPaymentCanceled, false, &osvcCall{method: osvcUpdate, newStatus: orderModel.OrderStatusCancelled, returnErr: true}, true},
+		{"canceled_happy", payment.EventPaymentCanceled, false, &osvcCall{method: osvcCancelSystem}, false},
+		{"canceled_update_error", payment.EventPaymentCanceled, true, &osvcCall{method: osvcCancelSystem}, true},
+		{"canceled_order_update_error", payment.EventPaymentCanceled, false, &osvcCall{method: osvcCancelSystem, returnErr: true}, true},
 
 		{"processing_happy", payment.EventPaymentProcessing, false, nil, false},
 		{"processing_update_error", payment.EventPaymentProcessing, true, nil, true},
@@ -322,6 +323,8 @@ func TestHandleWebhook_PerEventType(t *testing.T) {
 					osvc.On("MarkOrderPaid", mock.Anything, "o1").Return(retOrder, retErr).Once()
 				case osvcUpdate:
 					osvc.On("UpdateOrderStatus", mock.Anything, "o1", tt.osvc.newStatus).Return(retOrder, retErr).Once()
+				case osvcCancelSystem:
+					osvc.On("CancelUnpaidOrderSystem", mock.Anything, "o1").Return(retOrder, retErr).Once()
 				}
 			}
 
@@ -336,4 +339,26 @@ func TestHandleWebhook_PerEventType(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandleWebhook_CanceledRejectsSucceededPayment(t *testing.T) {
+	prov := &stubProvider{verifyFn: func(_ []byte, _ string) (*payment.Event, error) {
+		return &payment.Event{ID: "evt_late_cancel", OrderID: "o1", Type: payment.EventPaymentCanceled}, nil
+	}}
+	repo := &stubRepo{
+		recordFn: func(_ context.Context, _, _ string) error { return nil },
+		getFn: func(_ context.Context, _ string) (*model.Payment, error) {
+			return &model.Payment{ID: "p1", OrderID: "o1", Status: model.PaymentStatusSucceeded}, nil
+		},
+		updateFn: func(_ context.Context, _ *model.Payment) error {
+			t.Fatal("repo.Update must not be called when payment is already succeeded")
+			return nil
+		},
+	}
+	osvc := newOrderSvcMock(t)
+	svc := NewPaymentService(prov, repo, &stubOrderQuery{}, osvc)
+
+	err := svc.HandleWebhook(context.Background(), nil, "sig")
+	require.ErrorIs(t, err, apperror.ErrInvalidStatus)
+	require.Equal(t, 0, repo.updateCall)
 }

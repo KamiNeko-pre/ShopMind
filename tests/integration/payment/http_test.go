@@ -3,17 +3,26 @@
 package tests_payment
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/quangdangfit/gocommon/logger"
 	"github.com/quangdangfit/gocommon/validation"
 	"github.com/stretchr/testify/require"
 
+	"goshop/pkg/config"
 	notificationPkg "goshop/pkg/notification"
+	orderDomain "goshop/internal/order/domain"
 	orderModel "goshop/internal/order/model"
 	orderRepo "goshop/internal/order/repository"
 	orderSvc "goshop/internal/order/service"
@@ -27,6 +36,10 @@ import (
 	"goshop/pkg/jtoken"
 	"goshop/pkg/payment/stripe"
 )
+
+func init() {
+	logger.Initialize(config.ProductionEnv)
+}
 
 // TestCreatePaymentIntent_HTTPRoute exercises the full Gin route for POST
 // /orders/:id/payment-intent: real DB (testcontainers), real Stripe-shaped fake server,
@@ -126,4 +139,197 @@ func TestCreatePaymentIntent_HTTPRoute(t *testing.T) {
 	var pay paymentModel.Payment
 	require.NoError(t, db.GetDB().First(&pay, "order_id = ?", order.ID).Error)
 	require.Equal(t, "pi_route_1", pay.ProviderIntentID)
+}
+
+func TestStripeWebhook_PaymentCanceled_ReleasesStockAndCancelsOrder(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.StartPostgres(ctx, t)
+	require.NoError(t, testutil.ApplyMigrations(db))
+
+	user := &userModel.User{Email: "cancel-buyer@test.com", Password: "x", Role: "customer"}
+	require.NoError(t, db.Create(ctx, user))
+	product := &productModel.Product{Name: "Mechanical Keyboard", Code: "KB-01", Price: 50, StockQuantity: 10, Active: true}
+	require.NoError(t, db.Create(ctx, product))
+
+	validator := validation.New()
+	oRepo := orderRepo.NewOrderRepository(db)
+	pRepo := orderRepo.NewProductRepository(db)
+	uRepo := orderRepo.NewUserRepository(db)
+	rRepo := orderRepo.NewReservationRepository(db)
+	cSvc := orderSvc.NewCouponService(validator, orderRepo.NewCouponRepository(db))
+	orderService := orderSvc.NewOrderService(validator, db, oRepo, pRepo, uRepo, rRepo, cSvc, notificationPkg.NewLoggerNotifier())
+
+	order, err := orderService.PlaceOrder(ctx, &orderDomain.PlaceOrderReq{
+		UserID: user.ID,
+		Lines:  []orderDomain.PlaceOrderLineReq{{ProductID: product.ID, Quantity: 2}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, orderModel.OrderStatusPendingPayment, order.Status)
+
+	var afterPlace productModel.Product
+	require.NoError(t, db.GetDB().First(&afterPlace, "id = ?", product.ID).Error)
+	require.Equal(t, 2, afterPlace.ReservedQuantity)
+
+	stripeAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "pi_cancel_1", "client_secret": "pi_cancel_1_secret",
+			"status": "requires_payment_method", "amount": 10000, "currency": "usd",
+		})
+	}))
+	defer stripeAPI.Close()
+
+	const webhookSecret = "whsec_test_cancel"
+	provider := stripe.NewProvider(stripe.Config{
+		SecretKey:     "sk_test",
+		WebhookSecret: webhookSecret,
+		APIBase:       stripeAPI.URL,
+	})
+	pSvc := paymentSvc.NewPaymentService(provider, paymentRepo.NewPaymentRepository(db), orderService, orderService)
+	_, err = pSvc.CreateIntentForOrder(ctx, order.ID)
+	require.NoError(t, err)
+
+	handler := paymentHTTP.NewHandler(pSvc)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/api/v1/webhooks/stripe", handler.StripeWebhook)
+
+	payload, err := json.Marshal(map[string]any{
+		"id":   "evt_cancel_1",
+		"type": "payment_intent.canceled",
+		"data": map[string]any{
+			"object": map[string]any{
+				"id":       "pi_cancel_1",
+				"metadata": map[string]string{"order_id": order.ID},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	ts := time.Now().Unix()
+	mac := hmac.New(sha256.New, []byte(webhookSecret))
+	_, _ = fmt.Fprintf(mac, "%d.", ts)
+	_, _ = mac.Write(payload)
+	sigHeader := fmt.Sprintf("t=%d,v1=%s", ts, hex.EncodeToString(mac.Sum(nil)))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/stripe", bytes.NewReader(payload))
+	req.Header.Set("Stripe-Signature", sigHeader)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var updatedOrder orderModel.Order
+	require.NoError(t, db.GetDB().First(&updatedOrder, "id = ?", order.ID).Error)
+	require.Equal(t, orderModel.OrderStatusCancelled, updatedOrder.Status)
+
+	var updatedPay paymentModel.Payment
+	require.NoError(t, db.GetDB().First(&updatedPay, "order_id = ?", order.ID).Error)
+	require.Equal(t, paymentModel.PaymentStatusCanceled, updatedPay.Status)
+
+	var resRows []orderModel.StockReservation
+	require.NoError(t, db.GetDB().Find(&resRows, "order_id = ?", order.ID).Error)
+	require.Len(t, resRows, 1)
+	require.Equal(t, orderModel.ReservationStatusReleased, resRows[0].Status)
+
+	var updatedProduct productModel.Product
+	require.NoError(t, db.GetDB().First(&updatedProduct, "id = ?", product.ID).Error)
+	require.Equal(t, 0, updatedProduct.ReservedQuantity)
+}
+
+func TestStripeWebhook_PaymentCanceled_RejectsPaidOrderWithoutCorruption(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.StartPostgres(ctx, t)
+	require.NoError(t, testutil.ApplyMigrations(db))
+
+	user := &userModel.User{Email: "paid-cancel-buyer@test.com", Password: "x", Role: "customer"}
+	require.NoError(t, db.Create(ctx, user))
+	product := &productModel.Product{Name: "Mouse", Code: "MS-01", Price: 30, StockQuantity: 10, Active: true}
+	require.NoError(t, db.Create(ctx, product))
+
+	validator := validation.New()
+	oRepo := orderRepo.NewOrderRepository(db)
+	pRepo := orderRepo.NewProductRepository(db)
+	uRepo := orderRepo.NewUserRepository(db)
+	rRepo := orderRepo.NewReservationRepository(db)
+	cSvc := orderSvc.NewCouponService(validator, orderRepo.NewCouponRepository(db))
+	orderService := orderSvc.NewOrderService(validator, db, oRepo, pRepo, uRepo, rRepo, cSvc, notificationPkg.NewLoggerNotifier())
+
+	order, err := orderService.PlaceOrder(ctx, &orderDomain.PlaceOrderReq{
+		UserID: user.ID,
+		Lines:  []orderDomain.PlaceOrderLineReq{{ProductID: product.ID, Quantity: 2}},
+	})
+	require.NoError(t, err)
+
+	stripeAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "pi_paid_1", "client_secret": "pi_paid_1_secret",
+			"status": "requires_payment_method", "amount": 6000, "currency": "usd",
+		})
+	}))
+	defer stripeAPI.Close()
+
+	const webhookSecret = "whsec_test_paid_cancel"
+	provider := stripe.NewProvider(stripe.Config{
+		SecretKey:     "sk_test",
+		WebhookSecret: webhookSecret,
+		APIBase:       stripeAPI.URL,
+	})
+	pSvc := paymentSvc.NewPaymentService(provider, paymentRepo.NewPaymentRepository(db), orderService, orderService)
+	_, err = pSvc.CreateIntentForOrder(ctx, order.ID)
+	require.NoError(t, err)
+
+	handler := paymentHTTP.NewHandler(pSvc)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/api/v1/webhooks/stripe", handler.StripeWebhook)
+
+	signAndPost := func(eventID, eventType, intentID string) *httptest.ResponseRecorder {
+		payload, marshalErr := json.Marshal(map[string]any{
+			"id":   eventID,
+			"type": eventType,
+			"data": map[string]any{
+				"object": map[string]any{
+					"id":       intentID,
+					"metadata": map[string]string{"order_id": order.ID},
+				},
+			},
+		})
+		require.NoError(t, marshalErr)
+		ts := time.Now().Unix()
+		mac := hmac.New(sha256.New, []byte(webhookSecret))
+		_, _ = fmt.Fprintf(mac, "%d.", ts)
+		_, _ = mac.Write(payload)
+		sigHeader := fmt.Sprintf("t=%d,v1=%s", ts, hex.EncodeToString(mac.Sum(nil)))
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/stripe", bytes.NewReader(payload))
+		req.Header.Set("Stripe-Signature", sigHeader)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Payment succeeds first.
+	recPaid := signAndPost("evt_paid_1", "payment_intent.succeeded", "pi_paid_1")
+	require.Equal(t, http.StatusOK, recPaid.Code, recPaid.Body.String())
+
+	// 2. Late/out-of-order payment_intent.canceled must be rejected with 422 and leave all 3 tables intact.
+	recCancel := signAndPost("evt_late_cancel_1", "payment_intent.canceled", "pi_paid_1")
+	require.Equal(t, http.StatusUnprocessableEntity, recCancel.Code, recCancel.Body.String())
+
+	var updatedOrder orderModel.Order
+	require.NoError(t, db.GetDB().First(&updatedOrder, "id = ?", order.ID).Error)
+	require.Equal(t, orderModel.OrderStatusPaid, updatedOrder.Status)
+
+	var updatedPay paymentModel.Payment
+	require.NoError(t, db.GetDB().First(&updatedPay, "order_id = ?", order.ID).Error)
+	require.Equal(t, paymentModel.PaymentStatusSucceeded, updatedPay.Status)
+
+	var resRows []orderModel.StockReservation
+	require.NoError(t, db.GetDB().Find(&resRows, "order_id = ?", order.ID).Error)
+	require.Len(t, resRows, 1)
+	require.Equal(t, orderModel.ReservationStatusCommitted, resRows[0].Status)
+
+	var updatedProduct productModel.Product
+	require.NoError(t, db.GetDB().First(&updatedProduct, "id = ?", product.ID).Error)
+	require.Equal(t, 8, updatedProduct.StockQuantity)
+	require.Equal(t, 0, updatedProduct.ReservedQuantity)
 }

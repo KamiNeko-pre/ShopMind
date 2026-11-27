@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quangdangfit/gocommon/logger"
 	"github.com/quangdangfit/gocommon/validation"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
@@ -14,7 +13,6 @@ import (
 	"goshop/internal/order/domain"
 	"goshop/internal/order/model"
 	orderMocks "goshop/internal/order/repository/mocks"
-	"goshop/pkg/config"
 )
 
 type CouponServiceTestSuite struct {
@@ -24,7 +22,6 @@ type CouponServiceTestSuite struct {
 }
 
 func (suite *CouponServiceTestSuite) SetupTest() {
-	logger.Initialize(config.ProductionEnv)
 	validator := validation.New()
 	suite.mockRepo = orderMocks.NewCouponRepository(suite.T())
 	suite.service = NewCouponService(validator, suite.mockRepo)

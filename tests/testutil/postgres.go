@@ -19,7 +19,7 @@ func StartPostgres(ctx context.Context, t *testing.T) dbs.Database {
 	t.Helper()
 
 	container, err := tcpostgres.Run(ctx,
-		"postgres:16-alpine",
+		"pgvector/pgvector:pg16",
 		tcpostgres.WithDatabase("goshop_test"),
 		tcpostgres.WithUsername("test"),
 		tcpostgres.WithPassword("test"),
@@ -52,7 +52,7 @@ func StartPostgres(ctx context.Context, t *testing.T) dbs.Database {
 // before os.Exit.
 func StartPostgresM(ctx context.Context) (dbs.Database, func(), error) {
 	container, err := tcpostgres.Run(ctx,
-		"postgres:16-alpine",
+		"pgvector/pgvector:pg16",
 		tcpostgres.WithDatabase("goshop_test"),
 		tcpostgres.WithUsername("test"),
 		tcpostgres.WithPassword("test"),

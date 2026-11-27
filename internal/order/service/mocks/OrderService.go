@@ -114,6 +114,34 @@ func (_c *OrderService_CancelOrder_Call) RunAndReturn(run func(ctx context.Conte
 	return _c
 }
 
+// CancelUnpaidOrderSystem provides a mock function for the type OrderService
+func (_mock *OrderService) CancelUnpaidOrderSystem(ctx context.Context, orderID string) (*model.Order, error) {
+	ret := _mock.Called(ctx, orderID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CancelUnpaidOrderSystem")
+	}
+
+	var r0 *model.Order
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*model.Order, error)); ok {
+		return returnFunc(ctx, orderID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *model.Order); ok {
+		r0 = returnFunc(ctx, orderID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*model.Order)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, orderID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
 // GetMyOrders provides a mock function for the type OrderService
 func (_mock *OrderService) GetMyOrders(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error) {
 	ret := _mock.Called(ctx, req)
