@@ -21,6 +21,7 @@ import AdminProductsPage from '@/pages/admin/AdminProductsPage'
 import AdminCategoriesPage from '@/pages/admin/AdminCategoriesPage'
 import AdminCouponsPage from '@/pages/admin/AdminCouponsPage'
 import AdminOrdersPage from '@/pages/admin/AdminOrdersPage'
+import AdminAgentApprovalsPage from '@/pages/admin/AdminAgentApprovalsPage'
 
 export default function App() {
   return (
@@ -103,6 +104,7 @@ export default function App() {
         <Route path="categories" element={<AdminCategoriesPage />} />
         <Route path="coupons" element={<AdminCouponsPage />} />
         <Route path="orders" element={<AdminOrdersPage />} />
+        <Route path="agent-approvals" element={<AdminAgentApprovalsPage />} />
       </Route>
     </Routes>
   )

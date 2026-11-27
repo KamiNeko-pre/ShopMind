@@ -1,6 +1,7 @@
 import {
   LayoutDashboard,
   Package,
+  ShieldCheck,
   ShoppingBag,
   Tag,
   Ticket,
@@ -12,6 +13,7 @@ const navItems = [
   { to: '/admin/categories', label: 'Categories', icon: Tag },
   { to: '/admin/orders', label: 'Orders', icon: ShoppingBag },
   { to: '/admin/coupons', label: 'Coupons', icon: Ticket },
+  { to: '/admin/agent-approvals', label: 'Agent Approvals', icon: ShieldCheck },
 ]
 
 export default function AdminLayout() {

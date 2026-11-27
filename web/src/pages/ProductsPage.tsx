@@ -1,9 +1,10 @@
-import { Filter, Search, SlidersHorizontal, X } from 'lucide-react'
+import { Filter, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { productsApi } from '@/api/products'
 import { categoriesApi } from '@/api/categories'
+import { openAgentDrawer } from '@/components/AgentDrawer'
 import ProductCard from '@/components/ProductCard'
 import Pagination from '@/components/Pagination'
 import LoadingSpinner from '@/components/LoadingSpinner'
@@ -72,16 +73,32 @@ export default function ProductsPage() {
             </p>
           )}
         </div>
-        <button
-          onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 lg:hidden"
-        >
-          <Filter className="h-4 w-4" />
-          Filters
-          {hasActiveFilters && (
-            <span className="h-2 w-2 bg-primary-600 rounded-full" />
-          )}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              openAgentDrawer({
+                scene: 'pre_purchase',
+                initialPrompt:
+                  '请帮我按预算和商品口碑智能凑单，并自动匹配最优优惠券。',
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary-50 border border-primary-200 px-3.5 py-2 text-sm font-medium text-primary-700 hover:bg-primary-100 transition-colors"
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>Smart Bundle &amp; Coupons（按预算/口碑智能凑单）</span>
+          </button>
+          <button
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 lg:hidden"
+          >
+            <Filter className="h-4 w-4" />
+            Filters
+            {hasActiveFilters && (
+              <span className="h-2 w-2 bg-primary-600 rounded-full" />
+            )}
+          </button>
+        </div>
       </div>
 
       <div className="flex gap-6">

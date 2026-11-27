@@ -1,8 +1,9 @@
-import { ArrowLeft, Package, ShoppingCart } from 'lucide-react'
+import { ArrowLeft, MessageSquareWarning, Package, ShoppingCart } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { ordersApi } from '@/api/orders'
+import { openAgentDrawer } from '@/components/AgentDrawer'
 import LoadingSpinner from '@/components/LoadingSpinner'
 import {
   ORDER_PROGRESS_STEPS,
@@ -182,17 +183,40 @@ export default function OrderDetailPage() {
           </div>
 
           {/* Actions */}
-          {isOrderCancellable(order.status) && (
-            <div className="card">
+          {(isOrderCancellable(order.status) ||
+            order.status === 'paid' ||
+            order.status === 'in-progress' ||
+            order.status === 'done') && (
+            <div className="card space-y-2.5">
               <h2 className="font-bold text-gray-900 mb-3">Actions</h2>
-              <button
-                onClick={() => cancelMutation.mutate()}
-                disabled={cancelMutation.isPending}
-                className="btn-danger w-full"
-              >
-                <Package className="h-4 w-4" />
-                {cancelMutation.isPending ? 'Cancelling...' : 'Cancel Order'}
-              </button>
+              {isOrderCancellable(order.status) && (
+                <button
+                  onClick={() => cancelMutation.mutate()}
+                  disabled={cancelMutation.isPending}
+                  className="btn-danger w-full"
+                >
+                  <Package className="h-4 w-4" />
+                  {cancelMutation.isPending ? 'Cancelling...' : 'Cancel Order'}
+                </button>
+              )}
+              {(order.status === 'paid' ||
+                order.status === 'in-progress' ||
+                order.status === 'done') && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openAgentDrawer({
+                      scene: 'post_purchase',
+                      activeOrderId: order.id,
+                      initialPrompt: `我要针对订单 #${order.code} (ID: ${order.id}) 申请退单或价保补偿，请帮我核对并提交审批。`,
+                    })
+                  }
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-primary-200 bg-primary-50 px-4 py-2.5 text-sm font-medium text-primary-700 hover:bg-primary-100 transition-colors"
+                >
+                  <MessageSquareWarning className="h-4 w-4" />
+                  <span>Request Refund / Price Protection（申请退单/价保补偿）</span>
+                </button>
+              )}
             </div>
           )}
         </div>
