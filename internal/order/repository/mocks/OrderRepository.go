@@ -332,3 +332,141 @@ func (_c *OrderRepository_UpdateOrder_Call) RunAndReturn(run func(ctx context.Co
 	_c.Call.Return(run)
 	return _c
 }
+
+// GetOrderByIDForUpdate provides a mock function for the type OrderRepository
+func (_mock *OrderRepository) GetOrderByIDForUpdate(ctx context.Context, id string) (*model.Order, error) {
+	ret := _mock.Called(ctx, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetOrderByIDForUpdate")
+	}
+
+	var r0 *model.Order
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*model.Order, error)); ok {
+		return returnFunc(ctx, id)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *model.Order); ok {
+		r0 = returnFunc(ctx, id)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*model.Order)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, id)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// OrderRepository_GetOrderByIDForUpdate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetOrderByIDForUpdate'
+type OrderRepository_GetOrderByIDForUpdate_Call struct {
+	*mock.Call
+}
+
+// GetOrderByIDForUpdate is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+func (_e *OrderRepository_Expecter) GetOrderByIDForUpdate(ctx interface{}, id interface{}) *OrderRepository_GetOrderByIDForUpdate_Call {
+	return &OrderRepository_GetOrderByIDForUpdate_Call{Call: _e.mock.On("GetOrderByIDForUpdate", ctx, id)}
+}
+
+func (_c *OrderRepository_GetOrderByIDForUpdate_Call) Run(run func(ctx context.Context, id string)) *OrderRepository_GetOrderByIDForUpdate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(arg0, arg1)
+	})
+	return _c
+}
+
+func (_c *OrderRepository_GetOrderByIDForUpdate_Call) Return(order *model.Order, err error) *OrderRepository_GetOrderByIDForUpdate_Call {
+	_c.Call.Return(order, err)
+	return _c
+}
+
+func (_c *OrderRepository_GetOrderByIDForUpdate_Call) RunAndReturn(run func(ctx context.Context, id string) (*model.Order, error)) *OrderRepository_GetOrderByIDForUpdate_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetAllOrders provides a mock function for the type OrderRepository
+func (_mock *OrderRepository) GetAllOrders(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error) {
+	ret := _mock.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetAllOrders")
+	}
+
+	var r0 []*model.Order
+	var r1 *paging.Pagination
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error)); ok {
+		return returnFunc(ctx, req)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *domain.ListOrderReq) []*model.Order); ok {
+		r0 = returnFunc(ctx, req)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*model.Order)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *domain.ListOrderReq) *paging.Pagination); ok {
+		r1 = returnFunc(ctx, req)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(*paging.Pagination)
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(context.Context, *domain.ListOrderReq) error); ok {
+		r2 = returnFunc(ctx, req)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
+}
+
+// OrderRepository_GetAllOrders_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetAllOrders'
+type OrderRepository_GetAllOrders_Call struct {
+	*mock.Call
+}
+
+// GetAllOrders is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req *domain.ListOrderReq
+func (_e *OrderRepository_Expecter) GetAllOrders(ctx interface{}, req interface{}) *OrderRepository_GetAllOrders_Call {
+	return &OrderRepository_GetAllOrders_Call{Call: _e.mock.On("GetAllOrders", ctx, req)}
+}
+
+func (_c *OrderRepository_GetAllOrders_Call) Run(run func(ctx context.Context, req *domain.ListOrderReq)) *OrderRepository_GetAllOrders_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 *domain.ListOrderReq
+		if args[1] != nil {
+			arg1 = args[1].(*domain.ListOrderReq)
+		}
+		run(arg0, arg1)
+	})
+	return _c
+}
+
+func (_c *OrderRepository_GetAllOrders_Call) Return(orders []*model.Order, pagination *paging.Pagination, err error) *OrderRepository_GetAllOrders_Call {
+	_c.Call.Return(orders, pagination, err)
+	return _c
+}
+
+func (_c *OrderRepository_GetAllOrders_Call) RunAndReturn(run func(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error)) *OrderRepository_GetAllOrders_Call {
+	_c.Call.Return(run)
+	return _c
+}

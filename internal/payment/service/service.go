@@ -11,6 +11,7 @@ import (
 	orderService "goshop/internal/order/service"
 	"goshop/internal/payment/model"
 	"goshop/internal/payment/repository"
+	"goshop/pkg/apperror"
 	"goshop/pkg/payment"
 )
 
@@ -21,6 +22,8 @@ type PaymentService interface {
 	// CreateIntentForOrder creates (or reuses) a payment intent for the given order. Idempotent
 	// per order: a second call returns the existing intent instead of charging twice.
 	CreateIntentForOrder(ctx context.Context, orderID string) (*payment.Intent, error)
+	// CreateIntentForActor enforces order ownership (or admin role) before creating a payment intent.
+	CreateIntentForActor(ctx context.Context, orderID, actorID, actorRole string) (*payment.Intent, error)
 	// HandleWebhook verifies, deduplicates, and applies a provider webhook payload. Returns
 	// nil for events that are valid but unrelated (ignored types, duplicates).
 	HandleWebhook(ctx context.Context, payload []byte, signatureHeader string) error
@@ -60,15 +63,30 @@ func (s *paymentService) CreateIntentForOrder(ctx context.Context, orderID strin
 	if err != nil {
 		return nil, err
 	}
+	return s.createIntentForOrder(ctx, order)
+}
+
+func (s *paymentService) CreateIntentForActor(ctx context.Context, orderID, actorID, actorRole string) (*payment.Intent, error) {
+	order, err := s.orderQuery.GetOrderByID(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if actorRole != "admin" && order.UserID != actorID {
+		return nil, apperror.ErrForbidden
+	}
+	return s.createIntentForOrder(ctx, order)
+}
+
+func (s *paymentService) createIntentForOrder(ctx context.Context, order *orderModel.Order) (*payment.Intent, error) {
 	if order.Status != orderModel.OrderStatusPendingPayment {
-		return nil, fmt.Errorf("order %s is not pending payment (status=%s)", orderID, order.Status)
+		return nil, fmt.Errorf("order %s is not pending payment (status=%s)", order.ID, order.Status)
 	}
 
 	// Look up any existing payment row for this order. We deliberately do NOT short-circuit
 	// on the stored row alone — the row doesn't (and shouldn't) persist client_secret, so the
 	// FE needs us to re-issue the intent on every call. Stripe's idempotency key replays the
 	// same intent (with its client_secret) for 24h, so a duplicate POST is safe.
-	existing, err := s.repo.GetByOrderID(ctx, orderID)
+	existing, err := s.repo.GetByOrderID(ctx, order.ID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}

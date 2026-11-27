@@ -107,6 +107,36 @@ func (a *OrderHandler) GetOrders(c *gin.Context) {
 	})
 }
 
+// GetAdminOrders godoc
+//
+//	@Summary	get all orders (admin)
+//	@Tags		orders
+//	@Produce	json
+//	@Security	ApiKeyAuth
+//	@Param		_	query		domain.ListOrderReq	true	"Query"
+//	@Success	200	{object}	domain.ListOrderRes
+//	@Router		/api/v1/admin/orders [get]
+func (a *OrderHandler) GetAdminOrders(c *gin.Context) {
+	var req domain.ListOrderReq
+	if err := c.ShouldBindQuery(&req); err != nil {
+		logger.Error("Failed to parse request req: ", err)
+		apperror.Wrap(apperror.ErrBadRequest, err).HTTPError(c)
+		return
+	}
+
+	orders, pagination, err := a.service.GetAllOrders(c, &req)
+	if err != nil {
+		logger.Error("Failed to get admin orders: ", err)
+		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	response.JSON(c, http.StatusOK, domain.ListOrderRes{
+		Orders:     domain.OrdersFromModel(orders),
+		Pagination: pagination,
+	})
+}
+
 // GetOrderByID godoc
 //
 //	@Summary	get order details
@@ -129,10 +159,10 @@ func (a *OrderHandler) GetOrderByID(c *gin.Context) {
 		return
 	}
 
-	order, err := a.service.GetOrderByID(c, orderId)
+	order, err := a.service.GetOrderForActor(c, orderId, userId, c.GetString("role"))
 	if err != nil {
 		logger.Errorf("Failed to get order, id: %s, error: %s ", orderId, err)
-		apperror.Wrap(apperror.ErrNotFound, err).HTTPError(c)
+		apperror.ToHTTPError(c, err, http.StatusNotFound, apperror.ErrNotFound.Message)
 		return
 	}
 

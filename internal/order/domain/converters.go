@@ -26,9 +26,10 @@ func OrderFromModel(m *model.Order) *Order {
 	if m == nil {
 		return nil
 	}
-	return &Order{
+	out := &Order{
 		ID:             m.ID,
 		Code:           m.Code,
+		UserID:         m.UserID,
 		TotalPrice:     m.TotalPrice,
 		DiscountAmount: m.DiscountAmount,
 		FinalPrice:     m.FinalPrice,
@@ -38,6 +39,13 @@ func OrderFromModel(m *model.Order) *Order {
 		CreatedAt:      m.CreatedAt,
 		UpdatedAt:      m.UpdatedAt,
 	}
+	if m.User != nil {
+		out.User = &OrderUser{
+			ID:    m.User.ID,
+			Email: m.User.Email,
+		}
+	}
+	return out
 }
 
 func OrdersFromModel(rows []*model.Order) []*Order {
@@ -53,8 +61,10 @@ func OrderLineFromModel(m *model.OrderLine) *OrderLine {
 		return nil
 	}
 	out := &OrderLine{
-		Quantity: m.Quantity,
-		Price:    m.Price,
+		ID:        m.ID,
+		ProductID: m.ProductID,
+		Quantity:  m.Quantity,
+		Price:     m.Price,
 	}
 	if m.Product != nil {
 		out.Product = Product{

@@ -22,6 +22,16 @@ export const ordersApi = {
     }
   },
 
+  getAdminOrders: async (
+    params?: OrdersQueryParams
+  ): Promise<PaginatedResponse<Order>> => {
+    const response = await apiClient.get('/admin/orders', { params })
+    return {
+      items: response.data.result.orders ?? [],
+      pagination: response.data.result.pagination,
+    }
+  },
+
   getOrder: async (id: string): Promise<Order> => {
     const response = await apiClient.get(`/orders/${id}`)
     return response.data.result

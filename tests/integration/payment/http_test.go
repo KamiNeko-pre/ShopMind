@@ -85,12 +85,23 @@ func TestCreatePaymentIntent_HTTPRoute(t *testing.T) {
 		// Validate token locally so we still cover jtoken serialization.
 		token := c.GetHeader("Authorization")
 		require.NotEmpty(t, token)
-		c.Set("userId", user.ID)
+		payload, err := jtoken.ValidateToken(token)
+		require.NoError(t, err)
+		c.Set("userId", payload["id"])
+		c.Set("role", payload["role"])
 		handler.CreatePaymentIntent(c)
 	})
 
 	access := jtoken.GenerateAccessToken(map[string]interface{}{"id": user.ID, "email": user.Email, "role": "user"})
 	require.NotEmpty(t, access)
+
+	// Another user attempting to create a payment intent for someone else's order must get 403 Forbidden.
+	intruderAccess := jtoken.GenerateAccessToken(map[string]interface{}{"id": "other-user-id", "email": "other@test.com", "role": "customer"})
+	intruderReq := httptest.NewRequest(http.MethodPost, "/api/v1/orders/"+order.ID+"/payment-intent", nil)
+	intruderReq.Header.Set("Authorization", "Bearer "+intruderAccess)
+	intruderRec := httptest.NewRecorder()
+	router.ServeHTTP(intruderRec, intruderReq)
+	require.Equal(t, http.StatusForbidden, intruderRec.Code)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/orders/"+order.ID+"/payment-intent", nil)
 	req.Header.Set("Authorization", "Bearer "+access)

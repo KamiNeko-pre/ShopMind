@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 
+	"gorm.io/gorm/clause"
+
 	"goshop/internal/order/domain"
 	"goshop/internal/order/model"
 	"goshop/pkg/dbs"
@@ -14,7 +16,9 @@ import (
 type OrderRepository interface {
 	CreateOrder(ctx context.Context, userID string, lines []*model.OrderLine, couponCode string, discountAmount float64) (*model.Order, error)
 	GetOrderByID(ctx context.Context, id string, preload bool) (*model.Order, error)
+	GetOrderByIDForUpdate(ctx context.Context, id string) (*model.Order, error)
 	GetMyOrders(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error)
+	GetAllOrders(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error)
 	UpdateOrder(ctx context.Context, order *model.Order) error
 }
 
@@ -39,11 +43,9 @@ func (r *orderRepo) CreateOrder(ctx context.Context, userID string, lines []*mod
 	order.CouponCode = couponCode
 	order.UserID = userID
 
-	handler := func() error {
-		return r.createOrder(ctx, order, lines)
-	}
-
-	err := r.db.WithTransaction(handler)
+	err := r.db.RunInTx(ctx, func(txDB dbs.Database) error {
+		return createOrderWithDB(ctx, txDB, order, lines)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -51,9 +53,9 @@ func (r *orderRepo) CreateOrder(ctx context.Context, userID string, lines []*mod
 	return order, nil
 }
 
-func (r *orderRepo) createOrder(ctx context.Context, order *model.Order, lines []*model.OrderLine) error {
+func createOrderWithDB(ctx context.Context, db dbs.Database, order *model.Order, lines []*model.OrderLine) error {
 	// Create Order
-	if err := r.db.Create(ctx, order); err != nil {
+	if err := db.Create(ctx, order); err != nil {
 		return err
 	}
 
@@ -61,7 +63,7 @@ func (r *orderRepo) createOrder(ctx context.Context, order *model.Order, lines [
 	for _, line := range lines {
 		line.OrderID = order.ID
 	}
-	if err := r.db.CreateInBatches(ctx, &lines, len(lines)); err != nil {
+	if err := db.CreateInBatches(ctx, &lines, len(lines)); err != nil {
 		return err
 	}
 
@@ -87,10 +89,42 @@ func (r *orderRepo) GetOrderByID(ctx context.Context, id string, preload bool) (
 	return &order, nil
 }
 
+func (r *orderRepo) GetOrderByIDForUpdate(ctx context.Context, id string) (*model.Order, error) {
+	ctx, cancel := context.WithTimeout(ctx, dbs.DatabaseTimeout)
+	defer cancel()
+
+	var order model.Order
+	if err := r.db.GetDB().WithContext(ctx).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ?", id).
+		First(&order).Error; err != nil {
+		return nil, err
+	}
+
+	return &order, nil
+}
+
 func (r *orderRepo) GetMyOrders(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error) {
 	query := []dbs.Query{
 		dbs.NewQuery("user_id = ?", req.UserID),
 	}
+	return r.listOrders(ctx, req, query, []string{"Lines", "Lines.Product"})
+}
+
+func (r *orderRepo) GetAllOrders(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error) {
+	var query []dbs.Query
+	if req.UserID != "" {
+		query = append(query, dbs.NewQuery("user_id = ?", req.UserID))
+	}
+	return r.listOrders(ctx, req, query, []string{"User", "Lines", "Lines.Product"})
+}
+
+func (r *orderRepo) listOrders(
+	ctx context.Context,
+	req *domain.ListOrderReq,
+	query []dbs.Query,
+	preloads []string,
+) ([]*model.Order, *paging.Pagination, error) {
 	if req.Code != "" {
 		query = append(query, dbs.NewQuery("code = ?", req.Code))
 	}
@@ -118,7 +152,7 @@ func (r *orderRepo) GetMyOrders(ctx context.Context, req *domain.ListOrderReq) (
 	if err := r.db.Find(
 		ctx,
 		&orders,
-		dbs.WithPreload([]string{"Lines", "Lines.Product"}),
+		dbs.WithPreload(preloads),
 		dbs.WithQuery(query...),
 		dbs.WithLimit(int(pagination.Limit)),
 		dbs.WithOffset(int(pagination.Skip)),

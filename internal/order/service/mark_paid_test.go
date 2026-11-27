@@ -16,6 +16,7 @@ import (
 	orderMocks "goshop/internal/order/repository/mocks"
 	serviceMocks "goshop/internal/order/service/mocks"
 	"goshop/pkg/config"
+	"goshop/pkg/dbs"
 	dbsMocks "goshop/pkg/dbs/mocks"
 	"goshop/pkg/eventbus"
 	notifMocks "goshop/pkg/notification/mocks"
@@ -42,7 +43,8 @@ func newMarkPaidFixture(t *testing.T) *markPaidFixture {
 	userRepo := orderMocks.NewUserRepository(t)
 	couponSvc := serviceMocks.NewCouponService(t)
 	notifier := notifMocks.NewNotifier(t)
-	db.On("WithTransaction", mock.Anything).Return(func(fn func() error) error { return fn() }).Maybe()
+	db.On("RunInTx", mock.Anything, mock.Anything).
+		Return(func(_ context.Context, fn func(dbs.Database) error) error { return fn(db) }).Maybe()
 
 	svc := NewOrderService(validation.New(), db, repo, productRepo, userRepo, reservRepo, couponSvc, notifier).(*orderService)
 	bus := eventbus.New()
@@ -113,7 +115,7 @@ func TestMarkOrderPaid_LowStockEvent(t *testing.T) {
 			order := &model.Order{ID: "o1", Status: model.OrderStatusPendingPayment}
 			reservations := []*model.StockReservation{{ID: "r1", OrderID: "o1", ProductID: "p1", Quantity: 1}}
 
-			f.repo.On("GetOrderByID", mock.Anything, "o1", true).Return(order, nil).Once()
+			f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").Return(order, nil).Once()
 			f.reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").Return(reservations, nil).Once()
 			f.productRepo.On("CommitReservation", mock.Anything, "p1", 1).Return(nil).Once()
 			f.reservRepo.On("UpdateStatus", mock.Anything, []string{"r1"}, model.ReservationStatusCommitted).Return(nil).Once()
@@ -146,7 +148,7 @@ func TestMarkOrderPaid_LowStockEvent(t *testing.T) {
 func TestMarkOrderPaid_IdempotentOnAlreadyPaid(t *testing.T) {
 	f := newMarkPaidFixture(t)
 	order := &model.Order{ID: "o1", Status: model.OrderStatusPaid}
-	f.repo.On("GetOrderByID", mock.Anything, "o1", true).Return(order, nil).Once()
+	f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").Return(order, nil).Once()
 
 	got, err := f.svc.MarkOrderPaid(context.Background(), "o1")
 	require.NoError(t, err)
@@ -160,12 +162,14 @@ func TestMarkOrderPaid_RejectsCancelledOrFailed(t *testing.T) {
 	}{
 		{"cancelled", model.OrderStatusCancelled},
 		{"payment_failed", model.OrderStatusPaymentFailed},
+		{"in_progress", model.OrderStatusInProgress},
+		{"done", model.OrderStatusDone},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newMarkPaidFixture(t)
 			order := &model.Order{ID: "o1", Status: tt.status}
-			f.repo.On("GetOrderByID", mock.Anything, "o1", true).Return(order, nil).Once()
+			f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").Return(order, nil).Once()
 
 			_, err := f.svc.MarkOrderPaid(context.Background(), "o1")
 			require.Error(t, err)
@@ -175,7 +179,7 @@ func TestMarkOrderPaid_RejectsCancelledOrFailed(t *testing.T) {
 
 func TestMarkOrderPaid_GetOrderError(t *testing.T) {
 	f := newMarkPaidFixture(t)
-	f.repo.On("GetOrderByID", mock.Anything, "o1", true).Return(nil, errors.New("not found")).Once()
+	f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").Return(nil, errors.New("not found")).Once()
 
 	_, err := f.svc.MarkOrderPaid(context.Background(), "o1")
 	require.Error(t, err)
@@ -186,7 +190,7 @@ func TestMarkOrderPaid_CommitReservationFails(t *testing.T) {
 	order := &model.Order{ID: "o1", Status: model.OrderStatusPendingPayment}
 	reservations := []*model.StockReservation{{ID: "r1", OrderID: "o1", ProductID: "p1", Quantity: 1}}
 
-	f.repo.On("GetOrderByID", mock.Anything, "o1", true).Return(order, nil).Once()
+	f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").Return(order, nil).Once()
 	f.reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").Return(reservations, nil).Once()
 	f.productRepo.On("CommitReservation", mock.Anything, "p1", 1).Return(errors.New("constraint violation")).Once()
 
@@ -215,12 +219,13 @@ func TestMarkOrderPaid_FallsBackToDefaultBus(t *testing.T) {
 	userRepo := orderMocks.NewUserRepository(t)
 	couponSvc := serviceMocks.NewCouponService(t)
 	notifier := notifMocks.NewNotifier(t)
-	db.On("WithTransaction", mock.Anything).Return(func(fn func() error) error { return fn() }).Maybe()
+	db.On("RunInTx", mock.Anything, mock.Anything).
+		Return(func(_ context.Context, fn func(dbs.Database) error) error { return fn(db) }).Maybe()
 	svc := NewOrderService(validation.New(), db, repo, productRepo, userRepo, reservRepo, couponSvc, notifier)
 
 	order := &model.Order{ID: "o1", Status: model.OrderStatusPendingPayment}
 	reservations := []*model.StockReservation{{ID: "r1", OrderID: "o1", ProductID: "p1", Quantity: 1}}
-	repo.On("GetOrderByID", mock.Anything, "o1", true).Return(order, nil).Once()
+	repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").Return(order, nil).Once()
 	reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").Return(reservations, nil).Once()
 	productRepo.On("CommitReservation", mock.Anything, "p1", 1).Return(nil).Once()
 	reservRepo.On("UpdateStatus", mock.Anything, []string{"r1"}, model.ReservationStatusCommitted).Return(nil).Once()

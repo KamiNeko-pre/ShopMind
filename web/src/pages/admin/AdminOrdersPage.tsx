@@ -7,16 +7,12 @@ import { ordersApi } from '@/api/orders'
 import LoadingSpinner from '@/components/LoadingSpinner'
 import Pagination from '@/components/Pagination'
 import type { Order, OrdersQueryParams } from '@/types'
-
-const STATUS_OPTIONS = ['pending', 'processing', 'shipped', 'delivered', 'cancelled']
-
-const STATUS_COLORS: Record<string, string> = {
-  pending: 'badge-warning',
-  processing: 'badge-info',
-  shipped: 'badge-info',
-  delivered: 'badge-success',
-  cancelled: 'badge-danger',
-}
+import {
+  ORDER_STATUSES,
+  getOrderFinalPrice,
+  getOrderStatusColor,
+  getOrderStatusLabel,
+} from '@/utils/order'
 
 export default function AdminOrdersPage() {
   const queryClient = useQueryClient()
@@ -26,7 +22,7 @@ export default function AdminOrdersPage() {
 
   const { data, isLoading } = useQuery({
     queryKey: ['admin-orders', params],
-    queryFn: () => ordersApi.getOrders(params),
+    queryFn: () => ordersApi.getAdminOrders(params),
   })
 
   const updateStatusMutation = useMutation({
@@ -85,9 +81,9 @@ export default function AdminOrdersPage() {
           className="input w-44"
         >
           <option value="">All Statuses</option>
-          {STATUS_OPTIONS.map((s) => (
+          {ORDER_STATUSES.map((s) => (
             <option key={s} value={s}>
-              {s.charAt(0).toUpperCase() + s.slice(1)}
+              {getOrderStatusLabel(s)}
             </option>
           ))}
         </select>
@@ -131,20 +127,20 @@ export default function AdminOrdersPage() {
                     </Link>
                   </td>
                   <td className="px-4 py-3 text-gray-600">
-                    {order.user?.email || '—'}
+                    {order.user?.email || order.user_id || '—'}
                   </td>
                   <td className="px-4 py-3 text-gray-600">
                     {order.lines?.length || 0} items
                   </td>
                   <td className="px-4 py-3 font-semibold text-gray-900">
-                    ${order.total_price?.toFixed(2)}
+                    ${getOrderFinalPrice(order).toFixed(2)}
                   </td>
                   <td className="px-4 py-3 text-gray-500">
                     {new Date(order.created_at).toLocaleDateString()}
                   </td>
                   <td className="px-4 py-3">
-                    <span className={`badge ${STATUS_COLORS[order.status] || 'badge-default'}`}>
-                      {order.status}
+                    <span className={`badge ${getOrderStatusColor(order.status)}`}>
+                      {getOrderStatusLabel(order.status)}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">
@@ -155,9 +151,9 @@ export default function AdminOrdersPage() {
                         disabled={updatingOrderId === order.id}
                         className="appearance-none bg-white border border-gray-200 rounded-lg px-3 py-1.5 text-sm pr-8 text-gray-700 cursor-pointer hover:border-primary-300 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:opacity-50"
                       >
-                        {STATUS_OPTIONS.map((s) => (
+                        {ORDER_STATUSES.map((s) => (
                           <option key={s} value={s}>
-                            {s.charAt(0).toUpperCase() + s.slice(1)}
+                            {getOrderStatusLabel(s)}
                           </option>
                         ))}
                       </select>

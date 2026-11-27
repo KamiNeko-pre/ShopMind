@@ -14,6 +14,7 @@ import (
 
 	"goshop/internal/user/model"
 	"goshop/pkg/config"
+	"goshop/pkg/dbs"
 	dbsMocks "goshop/pkg/dbs/mocks"
 )
 
@@ -260,10 +261,10 @@ func (suite *AddressRepositoryTestSuite) TestSetDefault() {
 				suite.mockDB.On("FindOne", mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(1)
 				suite.mockDB.On("GetDB").Return(gormDB).Maybe()
 				suite.mockDB.On("Update", mock.Anything, mock.Anything).Return(nil).Maybe()
-				suite.mockDB.On("WithTransaction", mock.Anything).
+				suite.mockDB.On("RunInTx", mock.Anything, mock.Anything).
 					Run(func(args mock.Arguments) {
-						fn := args.Get(0).(func() error)
-						_ = fn()
+						fn := args.Get(1).(func(dbs.Database) error)
+						_ = fn(suite.mockDB)
 					}).
 					Return(nil).Times(1)
 			},
@@ -281,7 +282,7 @@ func (suite *AddressRepositoryTestSuite) TestSetDefault() {
 			addressID: "a1",
 			setup: func() {
 				suite.mockDB.On("FindOne", mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(1)
-				suite.mockDB.On("WithTransaction", mock.Anything).Return(errors.New("tx error")).Times(1)
+				suite.mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(errors.New("tx error")).Times(1)
 			},
 			wantErr: true,
 		},
@@ -294,10 +295,10 @@ func (suite *AddressRepositoryTestSuite) TestSetDefault() {
 
 				suite.mockDB.On("FindOne", mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(1)
 				suite.mockDB.On("GetDB").Return(gormDB).Maybe()
-				suite.mockDB.On("WithTransaction", mock.Anything).
+				suite.mockDB.On("RunInTx", mock.Anything, mock.Anything).
 					Run(func(args mock.Arguments) {
-						fn := args.Get(0).(func() error)
-						_ = fn()
+						fn := args.Get(1).(func(dbs.Database) error)
+						_ = fn(suite.mockDB)
 					}).
 					Return(errors.New("db error")).Times(1)
 			},

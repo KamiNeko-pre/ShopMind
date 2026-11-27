@@ -8,6 +8,7 @@ import (
 	"github.com/quangdangfit/gocommon/logger"
 
 	"goshop/internal/payment/service"
+	"goshop/pkg/apperror"
 	"goshop/pkg/payment"
 	"goshop/pkg/response"
 )
@@ -42,8 +43,14 @@ type intentResponse struct {
 //	@Router		/orders/{id}/payment-intent [post]
 //	@Security	ApiKeyAuth
 func (h *Handler) CreatePaymentIntent(c *gin.Context) {
+	userID := c.GetString("userId")
+	if userID == "" {
+		apperror.ErrUnauthorized.HTTPError(c)
+		return
+	}
+
 	orderID := c.Param("id")
-	intent, err := h.svc.CreateIntentForOrder(c.Request.Context(), orderID)
+	intent, err := h.svc.CreateIntentForActor(c.Request.Context(), orderID, userID, c.GetString("role"))
 	if err != nil {
 		response.Error(c, http.StatusBadRequest, err, "create payment intent")
 		return

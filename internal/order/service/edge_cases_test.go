@@ -16,6 +16,7 @@ import (
 	orderMocks "goshop/internal/order/repository/mocks"
 	serviceMocks "goshop/internal/order/service/mocks"
 	"goshop/pkg/config"
+	"goshop/pkg/dbs"
 	dbsMocks "goshop/pkg/dbs/mocks"
 	notifMocks "goshop/pkg/notification/mocks"
 )
@@ -29,7 +30,8 @@ func newEdgeFixture(t *testing.T) (OrderService, *orderMocks.OrderRepository, *o
 	reservRepo := orderMocks.NewReservationRepository(t)
 	couponSvc := serviceMocks.NewCouponService(t)
 	notifier := notifMocks.NewNotifier(t)
-	db.On("WithTransaction", mock.Anything).Return(func(fn func() error) error { return fn() }).Maybe()
+	db.On("RunInTx", mock.Anything, mock.Anything).
+		Return(func(_ context.Context, fn func(dbs.Database) error) error { return fn(db) }).Maybe()
 	svc := NewOrderService(validation.New(), db, repo, productRepo, userRepo, reservRepo, couponSvc, notifier)
 	return svc, repo, productRepo, userRepo, reservRepo, notifier
 }
@@ -131,23 +133,23 @@ func TestUpdateOrderStatus_UpdateError(t *testing.T) {
 
 func TestCancelOrder_GetError(t *testing.T) {
 	svc, repo, _, _, _, _ := newEdgeFixture(t)
-	repo.On("GetOrderByID", mock.Anything, "o1", false).Return(nil, errors.New("not found")).Once()
+	repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").Return(nil, errors.New("not found")).Once()
 	_, err := svc.CancelOrder(context.Background(), "o1", "u1")
 	require.Error(t, err)
 }
 
 func TestCancelOrder_Forbidden(t *testing.T) {
 	svc, repo, _, _, _, _ := newEdgeFixture(t)
-	repo.On("GetOrderByID", mock.Anything, "o1", false).
+	repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 		Return(&model.Order{ID: "o1", UserID: "owner"}, nil).Once()
 	_, err := svc.CancelOrder(context.Background(), "o1", "intruder")
 	require.Error(t, err)
 }
 
 func TestCancelOrder_TerminalStatus(t *testing.T) {
-	for _, st := range []model.OrderStatus{model.OrderStatusDone, model.OrderStatusCancelled, model.OrderStatusPaid} {
+	for _, st := range []model.OrderStatus{model.OrderStatusDone, model.OrderStatusCancelled, model.OrderStatusPaid, model.OrderStatusInProgress} {
 		svc, repo, _, _, _, _ := newEdgeFixture(t)
-		repo.On("GetOrderByID", mock.Anything, "o1", false).
+		repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 			Return(&model.Order{ID: "o1", UserID: "u1", Status: st}, nil).Once()
 		_, err := svc.CancelOrder(context.Background(), "o1", "u1")
 		require.Error(t, err)
@@ -156,7 +158,7 @@ func TestCancelOrder_TerminalStatus(t *testing.T) {
 
 func TestCancelOrder_HappyPath(t *testing.T) {
 	svc, repo, productRepo, _, reservRepo, _ := newEdgeFixture(t)
-	repo.On("GetOrderByID", mock.Anything, "o1", false).
+	repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 		Return(&model.Order{ID: "o1", UserID: "u1", Status: model.OrderStatusPendingPayment}, nil).Once()
 	reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").
 		Return([]*model.StockReservation{{ID: "r1", ProductID: "p1", Quantity: 1}}, nil).Once()
@@ -170,7 +172,7 @@ func TestCancelOrder_HappyPath(t *testing.T) {
 
 func TestCancelOrder_ReleaseError(t *testing.T) {
 	svc, repo, productRepo, _, reservRepo, _ := newEdgeFixture(t)
-	repo.On("GetOrderByID", mock.Anything, "o1", false).
+	repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 		Return(&model.Order{ID: "o1", UserID: "u1", Status: model.OrderStatusPendingPayment}, nil).Once()
 	reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").
 		Return([]*model.StockReservation{{ID: "r1", ProductID: "p1", Quantity: 1}}, nil).Once()
@@ -182,7 +184,7 @@ func TestCancelOrder_ReleaseError(t *testing.T) {
 
 func TestCancelOrder_FindReservationsError(t *testing.T) {
 	svc, repo, _, _, reservRepo, _ := newEdgeFixture(t)
-	repo.On("GetOrderByID", mock.Anything, "o1", false).
+	repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 		Return(&model.Order{ID: "o1", UserID: "u1", Status: model.OrderStatusPendingPayment}, nil).Once()
 	reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").Return(nil, errors.New("db")).Once()
 

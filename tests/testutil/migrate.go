@@ -7,8 +7,9 @@ import (
 
 	"github.com/golang-migrate/migrate/v4"
 	migratepg "github.com/golang-migrate/migrate/v4/database/postgres"
-	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/golang-migrate/migrate/v4/source/iofs"
 
+	"goshop/migrations"
 	"goshop/pkg/dbs"
 )
 
@@ -30,7 +31,11 @@ func ApplyMigrations(db dbs.Database) error {
 	if err != nil {
 		return fmt.Errorf("migrate driver: %w", err)
 	}
-	m, err := migrate.NewWithDatabaseInstance("file://"+MigrationsDir(), "postgres", driver)
+	srcDriver, err := iofs.New(migrations.Files, ".")
+	if err != nil {
+		return fmt.Errorf("init iofs source: %w", err)
+	}
+	m, err := migrate.NewWithInstance("iofs", srcDriver, "postgres", driver)
 	if err != nil {
 		return fmt.Errorf("init migrate: %w", err)
 	}

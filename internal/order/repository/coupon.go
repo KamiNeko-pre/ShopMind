@@ -6,6 +6,7 @@ import (
 	"gorm.io/gorm"
 
 	"goshop/internal/order/model"
+	"goshop/pkg/apperror"
 	"goshop/pkg/dbs"
 )
 
@@ -37,8 +38,15 @@ func (r *couponRepo) Create(ctx context.Context, coupon *model.Coupon) error {
 }
 
 func (r *couponRepo) IncrUsedCount(ctx context.Context, id string) error {
-	return r.db.GetDB().WithContext(ctx).
+	result := r.db.GetDB().WithContext(ctx).
 		Model(&model.Coupon{}).
-		Where("id = ?", id).
-		UpdateColumn("used_count", gorm.Expr("used_count + 1")).Error
+		Where("id = ? AND (max_usage = 0 OR used_count < max_usage) AND (expires_at IS NULL OR expires_at > NOW())", id).
+		UpdateColumn("used_count", gorm.Expr("used_count + 1"))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return apperror.ErrCouponMaxUsage
+	}
+	return nil
 }

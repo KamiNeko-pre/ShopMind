@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"errors"
 	"fmt"
 	"net"
 
@@ -73,7 +74,7 @@ func (s *Server) Run() error {
 
 	// Start grpc server
 	err = s.engine.Serve(lis)
-	if err != nil {
+	if err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 		logger.Fatal("Failed to serve grpc: ", err)
 		return err
 	}

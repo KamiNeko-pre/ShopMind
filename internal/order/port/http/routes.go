@@ -59,4 +59,9 @@ func Routes(r *gin.RouterGroup, db dbs.Database, validator validation.Validation
 		couponRoute.POST("", adminMiddleware, couponHandler.CreateCoupon)
 		couponRoute.GET("/:code", couponHandler.GetCouponByCode)
 	}
+
+	adminOrderRoute := r.Group("/admin/orders", authMiddleware, adminMiddleware)
+	{
+		adminOrderRoute.GET("", orderHandler.GetAdminOrders)
+	}
 }

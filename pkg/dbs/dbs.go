@@ -15,7 +15,9 @@ const DatabaseTimeout = 5 * time.Second
 type Database interface {
 	GetDB() *gorm.DB
 	AutoMigrate(models ...any) error
+	// Deprecated: WithTransaction mutates shared d.db and is not safe under concurrent callers; use RunInTx instead.
 	WithTransaction(function func() error) error
+	RunInTx(ctx context.Context, fn func(txDB Database) error) error
 	Create(ctx context.Context, doc any) error
 	CreateInBatches(ctx context.Context, docs any, batchSize int) error
 	Update(ctx context.Context, doc any) error
@@ -73,6 +75,12 @@ func (d *database) WithTransaction(function func() error) error {
 		d.db = tx
 		defer func() { d.db = original }()
 		return function()
+	})
+}
+
+func (d *database) RunInTx(ctx context.Context, fn func(txDB Database) error) error {
+	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(&database{db: tx})
 	})
 }
 

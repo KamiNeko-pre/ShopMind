@@ -8,9 +8,12 @@ import (
 	"github.com/quangdangfit/gocommon/logger"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"goshop/internal/order/model"
 	"goshop/internal/order/service/mocks"
+	"goshop/pkg/apperror"
 	"goshop/pkg/config"
 	"goshop/pkg/paging"
 	pb "goshop/proto/gen/go/order"
@@ -113,6 +116,9 @@ func (suite *OrderHandlerTestSuite) TestPlaceOrder() {
 
 			if tc.expectErr {
 				suite.NotNil(err)
+				if tc.name == "Forbidden" {
+					suite.Equal(codes.PermissionDenied, status.Code(err))
+				}
 			} else {
 				suite.Nil(err)
 			}
@@ -144,7 +150,7 @@ func (suite *OrderHandlerTestSuite) TestGetOrderByID() {
 		{
 			name: "Success",
 			setup: func() {
-				suite.mockService.On("GetOrderByID", mock.Anything, "orderId1").
+				suite.mockService.On("GetOrderForActor", mock.Anything, "orderId1", "userID", "customer").
 					Return(&model.Order{
 						ID:         "orderId1",
 						Code:       "SO-001",
@@ -154,13 +160,24 @@ func (suite *OrderHandlerTestSuite) TestGetOrderByID() {
 					}, nil).Times(1)
 			},
 			req:       &pb.GetOrderByIDReq{Id: "orderId1"},
-			ctx:       context.WithValue(context.Background(), "userId", "userID"),
+			ctx:       context.WithValue(context.WithValue(context.Background(), "userId", "userID"), "role", "customer"),
 			expectNil: false,
 			expectErr: false,
 			validate: func(res *pb.GetOrderByIDRes) {
 				suite.Equal("orderId1", res.Order.Id)
 				suite.Equal("SO-001", res.Order.Code)
 			},
+		},
+		{
+			name: "Forbidden",
+			setup: func() {
+				suite.mockService.On("GetOrderForActor", mock.Anything, "orderId1", "intruder", "customer").
+					Return(nil, apperror.ErrForbidden).Times(1)
+			},
+			req:       &pb.GetOrderByIDReq{Id: "orderId1"},
+			ctx:       context.WithValue(context.WithValue(context.Background(), "userId", "intruder"), "role", "customer"),
+			expectNil: true,
+			expectErr: true,
 		},
 		{
 			name:      "Unauthorized",
@@ -181,7 +198,7 @@ func (suite *OrderHandlerTestSuite) TestGetOrderByID() {
 		{
 			name: "Fail",
 			setup: func() {
-				suite.mockService.On("GetOrderByID", mock.Anything, "orderId1").
+				suite.mockService.On("GetOrderForActor", mock.Anything, "orderId1", "userID", "").
 					Return(nil, errors.New("error")).Times(1)
 			},
 			req:       &pb.GetOrderByIDReq{Id: "orderId1"},
@@ -200,6 +217,9 @@ func (suite *OrderHandlerTestSuite) TestGetOrderByID() {
 
 			if tc.expectErr {
 				suite.NotNil(err)
+				if tc.name == "Forbidden" {
+					suite.Equal(codes.PermissionDenied, status.Code(err))
+				}
 			} else {
 				suite.Nil(err)
 			}
@@ -296,6 +316,9 @@ func (suite *OrderHandlerTestSuite) TestGetMyOrders() {
 
 			if tc.expectErr {
 				suite.NotNil(err)
+				if tc.name == "Forbidden" {
+					suite.Equal(codes.PermissionDenied, status.Code(err))
+				}
 			} else {
 				suite.Nil(err)
 			}
@@ -383,6 +406,9 @@ func (suite *OrderHandlerTestSuite) TestCancelOrder() {
 
 			if tc.expectErr {
 				suite.NotNil(err)
+				if tc.name == "Forbidden" {
+					suite.Equal(codes.PermissionDenied, status.Code(err))
+				}
 			} else {
 				suite.Nil(err)
 			}

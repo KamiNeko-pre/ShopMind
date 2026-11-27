@@ -6,7 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"goshop/pkg/config"
 	"goshop/pkg/jtoken"
@@ -128,13 +130,52 @@ func TestAuthorize_UserIDPropagated(t *testing.T) {
 	md := metadata.Pairs("token", token)
 	ctx := metadata.NewIncomingContext(context.Background(), md)
 
-	var capturedUserID string
+	var capturedUserID, capturedRole string
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		capturedUserID, _ = ctx.Value("userId").(string)
+		capturedRole, _ = ctx.Value("role").(string)
 		return nil, nil
 	}
 
 	info := &grpc.UnaryServerInfo{FullMethod: "/any/Method"}
-	_, _ = interceptor(ctx, nil, info, handler)
+	_, err := interceptor(ctx, nil, info, handler)
+	assert.NoError(t, err)
 	assert.Equal(t, "user-abc", capturedUserID)
+	assert.Equal(t, "customer", capturedRole)
+}
+
+func TestAuthorize_RejectsRefreshTokenAndInvalidClaims(t *testing.T) {
+	ai := NewAuthInterceptor([]string{})
+	interceptor := ai.Unary()
+	info := &grpc.UnaryServerInfo{FullMethod: "/order.OrderService/GetOrderByID"}
+
+	t.Run("rejects refresh token", func(t *testing.T) {
+		refresh := jtoken.GenerateRefreshToken(map[string]interface{}{
+			"id": "user-1", "role": "customer",
+		})
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("token", refresh))
+		_, err := interceptor(ctx, nil, info, fakeHandler)
+		assert.Error(t, err)
+		assert.Equal(t, codes.Unauthenticated, status.Code(err))
+	})
+
+	t.Run("rejects non-string id without panic", func(t *testing.T) {
+		bad := jtoken.GenerateAccessToken(map[string]interface{}{
+			"id": 12345, "role": "admin",
+		})
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("token", bad))
+		_, err := interceptor(ctx, nil, info, fakeHandler)
+		assert.Error(t, err)
+		assert.Equal(t, codes.Unauthenticated, status.Code(err))
+	})
+
+	t.Run("rejects empty id", func(t *testing.T) {
+		bad := jtoken.GenerateAccessToken(map[string]interface{}{
+			"role": "admin",
+		})
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("token", bad))
+		_, err := interceptor(ctx, nil, info, fakeHandler)
+		assert.Error(t, err)
+		assert.Equal(t, codes.Unauthenticated, status.Code(err))
+	})
 }

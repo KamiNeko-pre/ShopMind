@@ -15,7 +15,9 @@ import (
 	"goshop/internal/order/model"
 	orderMocks "goshop/internal/order/repository/mocks"
 	serviceMocks "goshop/internal/order/service/mocks"
+	"goshop/pkg/apperror"
 	"goshop/pkg/config"
+	"goshop/pkg/dbs"
 	dbsMocks "goshop/pkg/dbs/mocks"
 	notifMocks "goshop/pkg/notification/mocks"
 	"goshop/pkg/paging"
@@ -44,8 +46,9 @@ func (suite *OrderServiceTestSuite) SetupTest() {
 	suite.mockReservationRepo = orderMocks.NewReservationRepository(suite.T())
 	suite.mockCouponSvc = serviceMocks.NewCouponService(suite.T())
 	suite.mockNotifier = notifMocks.NewNotifier(suite.T())
-	// WithTransaction is a thin pass-through in tests — invoke the function and surface its error.
-	suite.mockDB.On("WithTransaction", mock.Anything).Return(func(fn func() error) error { return fn() }).Maybe()
+	// RunInTx is a thin pass-through in tests — invoke the function with mockDB and surface its error.
+	suite.mockDB.On("RunInTx", mock.Anything, mock.Anything).
+		Return(func(ctx context.Context, fn func(dbs.Database) error) error { return fn(suite.mockDB) }).Maybe()
 	suite.service = NewOrderService(
 		validator,
 		suite.mockDB,
@@ -318,10 +321,10 @@ func (suite *OrderServiceTestSuite) TestCancelOrder() {
 		wantErr bool
 	}{
 		{
-			name: "Success",
+			name: "Success pending_payment",
 			setup: func() {
-				suite.mockRepo.On("GetOrderByID", mock.Anything, "orderID", false).
-					Return(&model.Order{UserID: "userID", TotalPrice: 111.1, Status: model.OrderStatusInProgress}, nil).Times(1)
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{UserID: "userID", TotalPrice: 111.1, Status: model.OrderStatusPendingPayment}, nil).Times(1)
 				suite.mockReservationRepo.On("FindActiveByOrderID", mock.Anything, mock.Anything).
 					Return([]*model.StockReservation{}, nil).Times(1)
 				suite.mockReservationRepo.On("UpdateStatus", mock.Anything, mock.Anything, model.ReservationStatusReleased).
@@ -332,10 +335,33 @@ func (suite *OrderServiceTestSuite) TestCancelOrder() {
 			},
 		},
 		{
+			name: "Success payment_failed releases active reservations",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{ID: "orderID", UserID: "userID", TotalPrice: 111.1, Status: model.OrderStatusPaymentFailed}, nil).Times(1)
+				suite.mockReservationRepo.On("FindActiveByOrderID", mock.Anything, "orderID").
+					Return([]*model.StockReservation{{ID: "r1", ProductID: "p1", Quantity: 2}}, nil).Times(1)
+				suite.mockProductRepo.On("ReleaseReservation", mock.Anything, "p1", 2).Return(nil).Times(1)
+				suite.mockReservationRepo.On("UpdateStatus", mock.Anything, []string{"r1"}, model.ReservationStatusReleased).
+					Return(nil).Times(1)
+				suite.mockRepo.On("UpdateOrder", mock.Anything, &model.Order{
+					ID: "orderID", UserID: "userID", TotalPrice: 111.1, Status: model.OrderStatusCancelled,
+				}).Return(nil).Times(1)
+			},
+		},
+		{
+			name: "Rejects in-progress status",
+			setup: func() {
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{UserID: "userID", TotalPrice: 111.1, Status: model.OrderStatusInProgress}, nil).Times(1)
+			},
+			wantErr: true,
+		},
+		{
 			name: "Update fail",
 			setup: func() {
-				suite.mockRepo.On("GetOrderByID", mock.Anything, "orderID", false).
-					Return(&model.Order{UserID: "userID", TotalPrice: 111.1, Status: model.OrderStatusInProgress}, nil).Times(1)
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{UserID: "userID", TotalPrice: 111.1, Status: model.OrderStatusPendingPayment}, nil).Times(1)
 				suite.mockReservationRepo.On("FindActiveByOrderID", mock.Anything, mock.Anything).
 					Return([]*model.StockReservation{}, nil).Times(1)
 				suite.mockReservationRepo.On("UpdateStatus", mock.Anything, mock.Anything, model.ReservationStatusReleased).
@@ -349,15 +375,15 @@ func (suite *OrderServiceTestSuite) TestCancelOrder() {
 		{
 			name: "Different user",
 			setup: func() {
-				suite.mockRepo.On("GetOrderByID", mock.Anything, "orderID", false).
-					Return(&model.Order{UserID: "userID1", TotalPrice: 111.1, Status: model.OrderStatusInProgress}, nil).Times(1)
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
+					Return(&model.Order{UserID: "userID1", TotalPrice: 111.1, Status: model.OrderStatusPendingPayment}, nil).Times(1)
 			},
 			wantErr: true,
 		},
 		{
 			name: "Invalid status",
 			setup: func() {
-				suite.mockRepo.On("GetOrderByID", mock.Anything, "orderID", false).
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
 					Return(&model.Order{UserID: "userID", TotalPrice: 111.1, Status: model.OrderStatusCancelled}, nil).Times(1)
 			},
 			wantErr: true,
@@ -365,7 +391,7 @@ func (suite *OrderServiceTestSuite) TestCancelOrder() {
 		{
 			name: "GetOrderByID fail",
 			setup: func() {
-				suite.mockRepo.On("GetOrderByID", mock.Anything, "orderID", false).
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
 					Return(nil, errors.New("error")).Times(1)
 			},
 			wantErr: true,
@@ -475,4 +501,40 @@ func (suite *OrderServiceTestSuite) TestUpdateOrderStatus() {
 			}
 		})
 	}
+}
+
+func (suite *OrderServiceTestSuite) TestGetOrderForActor() {
+	suite.Run("Owner allowed", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("GetOrderByID", mock.Anything, "o1", true).
+			Return(&model.Order{ID: "o1", UserID: "u1"}, nil).Once()
+		o, err := suite.service.GetOrderForActor(context.Background(), "o1", "u1", "customer")
+		suite.NoError(err)
+		suite.Equal("o1", o.ID)
+	})
+	suite.Run("Admin allowed for other user order", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("GetOrderByID", mock.Anything, "o1", true).
+			Return(&model.Order{ID: "o1", UserID: "u1"}, nil).Once()
+		o, err := suite.service.GetOrderForActor(context.Background(), "o1", "admin-1", "admin")
+		suite.NoError(err)
+		suite.Equal("o1", o.ID)
+	})
+	suite.Run("Non-owner customer forbidden", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("GetOrderByID", mock.Anything, "o1", true).
+			Return(&model.Order{ID: "o1", UserID: "u1"}, nil).Once()
+		_, err := suite.service.GetOrderForActor(context.Background(), "o1", "u2", "customer")
+		suite.ErrorIs(err, apperror.ErrForbidden)
+	})
+}
+
+func (suite *OrderServiceTestSuite) TestGetAllOrders() {
+	suite.SetupTest()
+	suite.mockRepo.On("GetAllOrders", mock.Anything, mock.Anything).
+		Return([]*model.Order{{ID: "o1"}}, &paging.Pagination{Total: 1}, nil).Once()
+	orders, pg, err := suite.service.GetAllOrders(context.Background(), &domain.ListOrderReq{})
+	suite.NoError(err)
+	suite.Len(orders, 1)
+	suite.Equal(int64(1), pg.Total)
 }

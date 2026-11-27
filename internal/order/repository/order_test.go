@@ -5,13 +5,17 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/quangdangfit/gocommon/logger"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 
 	"goshop/internal/order/domain"
 	"goshop/internal/order/model"
 	"goshop/pkg/config"
+	"goshop/pkg/dbs"
 	"goshop/pkg/dbs/mocks"
 )
 
@@ -42,18 +46,18 @@ func (suite *OrderRepositoryTestSuite) TestCreateOrder() {
 		{
 			name: "Success",
 			setup: func() {
-				suite.mockDB.On("WithTransaction", mock.Anything).Return(nil).Times(1)
+				suite.mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil).Times(1)
 			},
 		},
 		{
 			name: "Executes transaction",
 			setup: func() {
-				suite.mockDB.On("WithTransaction", mock.Anything).
+				suite.mockDB.On("RunInTx", mock.Anything, mock.Anything).
 					Run(func(args mock.Arguments) {
-						fn := args.Get(0).(func() error)
+						fn := args.Get(1).(func(dbs.Database) error)
 						suite.mockDB.On("Create", mock.Anything, mock.Anything).Return(nil).Once()
 						suite.mockDB.On("CreateInBatches", mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
-						_ = fn()
+						_ = fn(suite.mockDB)
 					}).
 					Return(nil).Times(1)
 			},
@@ -62,11 +66,11 @@ func (suite *OrderRepositoryTestSuite) TestCreateOrder() {
 		{
 			name: "Transaction create fails",
 			setup: func() {
-				suite.mockDB.On("WithTransaction", mock.Anything).
+				suite.mockDB.On("RunInTx", mock.Anything, mock.Anything).
 					Run(func(args mock.Arguments) {
-						fn := args.Get(0).(func() error)
+						fn := args.Get(1).(func(dbs.Database) error)
 						suite.mockDB.On("Create", mock.Anything, mock.Anything).Return(errors.New("db error")).Once()
-						_ = fn()
+						_ = fn(suite.mockDB)
 					}).
 					Return(errors.New("db error")).Times(1)
 			},
@@ -75,21 +79,21 @@ func (suite *OrderRepositoryTestSuite) TestCreateOrder() {
 		{
 			name: "Transaction batch fails",
 			setup: func() {
-				suite.mockDB.On("WithTransaction", mock.Anything).
+				suite.mockDB.On("RunInTx", mock.Anything, mock.Anything).
 					Run(func(args mock.Arguments) {
-						fn := args.Get(0).(func() error)
+						fn := args.Get(1).(func(dbs.Database) error)
 						suite.mockDB.On("Create", mock.Anything, mock.Anything).Return(nil).Once()
 						suite.mockDB.On("CreateInBatches", mock.Anything, mock.Anything, mock.Anything).Return(errors.New("batch error")).Once()
-						_ = fn()
+						_ = fn(suite.mockDB)
 					}).
 					Return(errors.New("batch error")).Times(1)
 			},
 			wantErr: true,
 		},
 		{
-			name: "WithTransaction fails",
+			name: "RunInTx fails",
 			setup: func() {
-				suite.mockDB.On("WithTransaction", mock.Anything).Return(errors.New("error")).Times(1)
+				suite.mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(errors.New("error")).Times(1)
 			},
 			wantErr: true,
 		},
@@ -99,7 +103,7 @@ func (suite *OrderRepositoryTestSuite) TestCreateOrder() {
 			suite.SetupTest()
 			tc.setup()
 			orderLines := []*model.OrderLine{{ProductID: "p1", Quantity: 1, Price: 10.0}, {ProductID: "p2", Quantity: 2, Price: 20.0}}
-			if tc.name == "Success" || tc.name == "WithTransaction fails" {
+			if tc.name == "Success" || tc.name == "RunInTx fails" {
 				orderLines = []*model.OrderLine{{ProductID: "productID", Quantity: 2}}
 			}
 			order, err := suite.repo.CreateOrder(context.Background(), "userID", orderLines, "", 0)
@@ -250,4 +254,42 @@ func (suite *OrderRepositoryTestSuite) TestGetMyOrders() {
 			}
 		})
 	}
+}
+
+func (suite *OrderRepositoryTestSuite) TestGetOrderByIDForUpdate() {
+	sqlDB, sqlMock, err := sqlmock.New()
+	suite.Require().NoError(err)
+	defer func() { _ = sqlDB.Close() }()
+	gormDB, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{
+		SkipDefaultTransaction: true,
+	})
+	suite.Require().NoError(err)
+
+	suite.mockDB.On("GetDB").Return(gormDB).Times(2)
+
+	rows := sqlmock.NewRows([]string{"id", "status"}).AddRow("o1", "pending_payment")
+	sqlMock.ExpectQuery(`SELECT \* FROM "orders" WHERE id = \$1 .* FOR UPDATE`).
+		WithArgs("o1", 1).
+		WillReturnRows(rows)
+
+	order, err := suite.repo.GetOrderByIDForUpdate(context.Background(), "o1")
+	suite.NoError(err)
+	suite.Equal("o1", order.ID)
+
+	sqlMock.ExpectQuery(`SELECT \* FROM "orders"`).WillReturnError(gorm.ErrRecordNotFound)
+	_, err = suite.repo.GetOrderByIDForUpdate(context.Background(), "missing")
+	suite.ErrorIs(err, gorm.ErrRecordNotFound)
+}
+
+func (suite *OrderRepositoryTestSuite) TestGetAllOrders() {
+	suite.Run("Success", func() {
+		suite.SetupTest()
+		suite.mockDB.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(1)
+		suite.mockDB.On("Find", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(1)
+
+		orders, pagination, err := suite.repo.GetAllOrders(context.Background(), &domain.ListOrderReq{Status: "paid"})
+		suite.NoError(err)
+		suite.Empty(orders)
+		suite.NotNil(pagination)
+	})
 }

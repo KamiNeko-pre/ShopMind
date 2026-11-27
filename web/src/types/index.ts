@@ -86,25 +86,39 @@ export interface Cart {
   updated_at: string
 }
 
+export type OrderStatus =
+  | 'new'
+  | 'pending_payment'
+  | 'paid'
+  | 'in-progress'
+  | 'done'
+  | 'cancelled'
+  | 'payment_failed'
+
 export interface OrderLine {
   id: string
-  order_id: string
+  order_id?: string
   product_id: string
-  product: Product
+  product?: Product
   quantity: number
   price: number
-  created_at: string
-  updated_at: string
+  created_at?: string
+  updated_at?: string
 }
 
 export interface Order {
   id: string
   code: string
   user_id: string
-  user: User
-  coupon_code: string
-  status: string
+  user?: {
+    id: string
+    email: string
+  }
+  coupon_code?: string
+  status: OrderStatus
   total_price: number
+  discount_amount?: number
+  final_price?: number
   lines: OrderLine[]
   created_at: string
   updated_at: string

@@ -453,3 +453,67 @@ func (_mock *OrderService) SweepExpiredReservations(ctx context.Context, batchSi
 	}
 	return r0, r1
 }
+
+// GetOrderForActor provides a mock function for the type OrderService
+func (_mock *OrderService) GetOrderForActor(ctx context.Context, orderID string, actorID string, actorRole string) (*model.Order, error) {
+	ret := _mock.Called(ctx, orderID, actorID, actorRole)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetOrderForActor")
+	}
+
+	var r0 *model.Order
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) (*model.Order, error)); ok {
+		return returnFunc(ctx, orderID, actorID, actorRole)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) *model.Order); ok {
+		r0 = returnFunc(ctx, orderID, actorID, actorRole)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*model.Order)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string) error); ok {
+		r1 = returnFunc(ctx, orderID, actorID, actorRole)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// GetAllOrders provides a mock function for the type OrderService
+func (_mock *OrderService) GetAllOrders(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error) {
+	ret := _mock.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetAllOrders")
+	}
+
+	var r0 []*model.Order
+	var r1 *paging.Pagination
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error)); ok {
+		return returnFunc(ctx, req)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *domain.ListOrderReq) []*model.Order); ok {
+		r0 = returnFunc(ctx, req)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*model.Order)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *domain.ListOrderReq) *paging.Pagination); ok {
+		r1 = returnFunc(ctx, req)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(*paging.Pagination)
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(context.Context, *domain.ListOrderReq) error); ok {
+		r2 = returnFunc(ctx, req)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
+}

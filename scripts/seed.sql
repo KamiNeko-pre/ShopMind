@@ -216,7 +216,7 @@ ON CONFLICT DO NOTHING;
 -- ============================================================
 INSERT INTO coupons (id, code, discount_type, discount_value, min_order_amount, max_usage, used_count, expires_at, created_at, updated_at)
 VALUES
-  ('coupon-welcome10', 'WELCOME10', 'percent', 10, 0, 1000, 0,
+  ('coupon-welcome10', 'WELCOME10', 'percentage', 10, 0, 1000, 0,
    NOW() + INTERVAL '30 days', NOW(), NOW())
 ON CONFLICT DO NOTHING;
 
@@ -253,7 +253,7 @@ ON CONFLICT DO NOTHING;
 -- ============================================================
 -- Notification preferences (customer opts out of order_status_changed email)
 -- ============================================================
-INSERT INTO notification_preferences (id, user_id, event_type, channel, enabled, created_at, updated_at)
+INSERT INTO preferences (id, user_id, event_type, channel, enabled, created_at, updated_at)
 VALUES
   ('pref-001', 'user-customer', 'order_status_changed', 'email', false, NOW(), NOW())
 ON CONFLICT DO NOTHING;

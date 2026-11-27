@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"goshop/internal/order/model"
+	"goshop/pkg/apperror"
 	"goshop/pkg/config"
 	dbsMocks "goshop/pkg/dbs/mocks"
 )
@@ -125,17 +126,30 @@ func (suite *CouponRepositoryTestSuite) TestCreate() {
 
 func (suite *CouponRepositoryTestSuite) TestIncrUsedCount() {
 	tests := []struct {
-		name    string
-		setup   func()
-		wantErr bool
+		name      string
+		setup     func()
+		wantErr   bool
+		wantErrIs error
 	}{
 		{
 			name: "Success",
 			setup: func() {
 				gormDB, sqlMock := newCouponSQLMockGormDB(suite.T())
-				sqlMock.ExpectExec(".*").WillReturnResult(sqlmock.NewResult(0, 1))
+				sqlMock.ExpectExec(`UPDATE "coupons" SET "used_count"=used_count \+ 1 WHERE id = \$1 AND \(max_usage = 0 OR used_count < max_usage\) AND \(expires_at IS NULL OR expires_at > NOW\(\)\)`).
+					WithArgs("c1").
+					WillReturnResult(sqlmock.NewResult(0, 1))
 				suite.mockDB.On("GetDB").Return(gormDB).Times(1)
 			},
+		},
+		{
+			name: "Max usage reached or expired returns ErrCouponMaxUsage",
+			setup: func() {
+				gormDB, sqlMock := newCouponSQLMockGormDB(suite.T())
+				sqlMock.ExpectExec(".*").WillReturnResult(sqlmock.NewResult(0, 0))
+				suite.mockDB.On("GetDB").Return(gormDB).Times(1)
+			},
+			wantErr:   true,
+			wantErrIs: apperror.ErrCouponMaxUsage,
 		},
 		{
 			name: "DB error",
@@ -154,6 +168,9 @@ func (suite *CouponRepositoryTestSuite) TestIncrUsedCount() {
 			err := suite.repo.IncrUsedCount(context.Background(), "c1")
 			if tc.wantErr {
 				suite.NotNil(err)
+				if tc.wantErrIs != nil {
+					suite.ErrorIs(err, tc.wantErrIs)
+				}
 			} else {
 				suite.Nil(err)
 			}

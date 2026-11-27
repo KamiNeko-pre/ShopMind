@@ -2,7 +2,7 @@ package utils
 
 import (
 	"fmt"
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"time"
 )
@@ -11,8 +11,6 @@ const (
 	Charset    = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	RandLength = 5
 )
-
-var seededRand *rand.Rand = rand.New(rand.NewSource(time.Now().UnixNano())) //nolint:gosec // used for code generation, not security
 
 func GenerateCode(prefix string) string {
 	return generateCode(prefix, time.Now())
@@ -44,7 +42,7 @@ func generateCode(prefix string, t time.Time) string {
 func stringWithCharset(length int) string {
 	b := make([]byte, length)
 	for i := range b {
-		b[i] = Charset[seededRand.Intn(len(Charset))]
+		b[i] = Charset[rand.IntN(len(Charset))] //nolint:gosec // used for code generation, not security
 	}
 	return string(b)
 }

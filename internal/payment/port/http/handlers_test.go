@@ -13,16 +13,24 @@ import (
 	"github.com/quangdangfit/gocommon/logger"
 	"github.com/stretchr/testify/require"
 
+	"goshop/pkg/apperror"
 	"goshop/pkg/config"
 	"goshop/pkg/payment"
 )
 
 type stubPayments struct {
-	createFn func(ctx context.Context, orderID string) (*payment.Intent, error)
-	hookFn   func(ctx context.Context, payload []byte, sig string) error
+	createFn      func(ctx context.Context, orderID string) (*payment.Intent, error)
+	createActorFn func(ctx context.Context, orderID, actorID, actorRole string) (*payment.Intent, error)
+	hookFn        func(ctx context.Context, payload []byte, sig string) error
 }
 
 func (s *stubPayments) CreateIntentForOrder(ctx context.Context, o string) (*payment.Intent, error) {
+	return s.createFn(ctx, o)
+}
+func (s *stubPayments) CreateIntentForActor(ctx context.Context, o, actorID, actorRole string) (*payment.Intent, error) {
+	if s.createActorFn != nil {
+		return s.createActorFn(ctx, o, actorID, actorRole)
+	}
 	return s.createFn(ctx, o)
 }
 func (s *stubPayments) HandleWebhook(ctx context.Context, payload []byte, sig string) error {
@@ -30,24 +38,55 @@ func (s *stubPayments) HandleWebhook(ctx context.Context, payload []byte, sig st
 }
 
 func setupRouter(svc *stubPayments) *gin.Engine {
+	return setupRouterWithActor(svc, "u1", "customer")
+}
+
+func setupRouterWithActor(svc *stubPayments, userID, role string) *gin.Engine {
 	logger.Initialize(config.ProductionEnv)
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	h := NewHandler(svc)
-	r.POST("/orders/:id/payment-intent", h.CreatePaymentIntent)
+	r.POST("/orders/:id/payment-intent", func(c *gin.Context) {
+		if userID != "" {
+			c.Set("userId", userID)
+		}
+		if role != "" {
+			c.Set("role", role)
+		}
+		h.CreatePaymentIntent(c)
+	})
 	r.POST("/webhooks/stripe", h.StripeWebhook)
 	return r
 }
 
 func TestCreatePaymentIntent_OK(t *testing.T) {
-	svc := &stubPayments{createFn: func(_ context.Context, id string) (*payment.Intent, error) {
+	svc := &stubPayments{createActorFn: func(_ context.Context, id, actorID, actorRole string) (*payment.Intent, error) {
 		require.Equal(t, "o1", id)
+		require.Equal(t, "u1", actorID)
+		require.Equal(t, "customer", actorRole)
 		return &payment.Intent{ID: "pi_1", ClientSecret: "cs", Amount: 1000, Currency: "usd", Status: "requires_payment_method"}, nil
 	}}
 	r := setupRouter(svc)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/orders/o1/payment-intent", nil))
 	require.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestCreatePaymentIntent_Unauthorized(t *testing.T) {
+	r := setupRouterWithActor(&stubPayments{}, "", "")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/orders/o1/payment-intent", nil))
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestCreatePaymentIntent_Forbidden(t *testing.T) {
+	svc := &stubPayments{createActorFn: func(_ context.Context, _, _, _ string) (*payment.Intent, error) {
+		return nil, apperror.ErrForbidden
+	}}
+	r := setupRouter(svc)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/orders/o1/payment-intent", nil))
+	require.Equal(t, http.StatusForbidden, w.Code)
 }
 
 func TestCreatePaymentIntent_Error(t *testing.T) {

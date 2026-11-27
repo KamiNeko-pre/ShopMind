@@ -2,6 +2,7 @@ package utils
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -114,4 +115,18 @@ func TestGenerateCode_WithInjectedTime(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGenerateCode_Concurrent(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				assert.NotEmpty(t, GenerateCode("SO"))
+			}
+		}()
+	}
+	wg.Wait()
 }

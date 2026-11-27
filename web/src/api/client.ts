@@ -16,9 +16,11 @@ export const REFRESH_TOKEN_KEY = 'goshop_refresh_token'
 export const getAccessToken = () => localStorage.getItem(ACCESS_TOKEN_KEY)
 export const getRefreshToken = () => localStorage.getItem(REFRESH_TOKEN_KEY)
 
-export const setTokens = (accessToken: string, refreshToken: string) => {
+export const setTokens = (accessToken: string, refreshToken?: string) => {
   localStorage.setItem(ACCESS_TOKEN_KEY, accessToken)
-  localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken)
+  if (refreshToken) {
+    localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken)
+  }
 }
 
 export const clearTokens = () => {
@@ -64,7 +66,7 @@ apiClient.interceptors.response.use(
       _retry?: boolean
     }
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
       const refreshToken = getRefreshToken()
 
       // No refresh token available, clear and redirect
@@ -78,6 +80,7 @@ apiClient.interceptors.response.use(
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject })
         }).then((token) => {
+          originalRequest._retry = true
           originalRequest.headers.Authorization = `Bearer ${token}`
           return apiClient(originalRequest)
         })
@@ -97,11 +100,17 @@ apiClient.interceptors.response.use(
           }
         )
 
-        const { access_token, refresh_token } = response.data.result
-        setTokens(access_token, refresh_token)
-        processQueue(null, access_token)
+        const result = response.data?.result ?? {}
+        const accessToken: string | undefined = result.access_token
+        const nextRefreshToken: string | undefined = result.refresh_token
+        if (!accessToken) {
+          throw new Error('Refresh response missing access_token')
+        }
 
-        originalRequest.headers.Authorization = `Bearer ${access_token}`
+        setTokens(accessToken, nextRefreshToken)
+        processQueue(null, accessToken)
+
+        originalRequest.headers.Authorization = `Bearer ${accessToken}`
         return apiClient(originalRequest)
       } catch (refreshError) {
         processQueue(refreshError, null)

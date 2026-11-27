@@ -13,6 +13,7 @@ import (
 	orderSvcMocks "goshop/internal/order/service/mocks"
 	"goshop/internal/payment/model"
 	"goshop/internal/payment/repository"
+	"goshop/pkg/apperror"
 	"goshop/pkg/payment"
 )
 
@@ -169,6 +170,32 @@ func TestCreateIntent_RepoCreateError(t *testing.T) {
 	svc := NewPaymentService(prov, repo, q, osvc)
 	_, err := svc.CreateIntentForOrder(context.Background(), "o1")
 	require.Error(t, err)
+}
+
+func TestCreateIntentForActor_IDOR(t *testing.T) {
+	osvc := newOrderSvcMock(t)
+	q := &stubOrderQuery{getFn: func(_ context.Context, _ string) (*orderModel.Order, error) {
+		return &orderModel.Order{ID: "o1", UserID: "owner-1", Status: orderModel.OrderStatusPendingPayment, FinalPrice: 10}, nil
+	}}
+	repo := &stubRepo{
+		getFn:    func(_ context.Context, _ string) (*model.Payment, error) { return nil, gorm.ErrRecordNotFound },
+		createFn: func(_ context.Context, _ *model.Payment) error { return nil },
+	}
+	prov := &stubProvider{createFn: func(_ context.Context, p payment.CreateIntentParams) (*payment.Intent, error) {
+		return &payment.Intent{ID: "pi_1", Amount: p.Amount, Currency: p.Currency}, nil
+	}}
+	svc := NewPaymentService(prov, repo, q, osvc)
+
+	_, err := svc.CreateIntentForActor(context.Background(), "o1", "intruder", "customer")
+	require.ErrorIs(t, err, apperror.ErrForbidden)
+
+	intent, err := svc.CreateIntentForActor(context.Background(), "o1", "owner-1", "customer")
+	require.NoError(t, err)
+	require.Equal(t, "pi_1", intent.ID)
+
+	intent, err = svc.CreateIntentForActor(context.Background(), "o1", "admin-1", "admin")
+	require.NoError(t, err)
+	require.Equal(t, "pi_1", intent.ID)
 }
 
 func TestHandleWebhook_VerifyError(t *testing.T) {

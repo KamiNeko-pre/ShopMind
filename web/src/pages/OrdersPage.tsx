@@ -7,17 +7,14 @@ import { ordersApi } from '@/api/orders'
 import LoadingSpinner from '@/components/LoadingSpinner'
 import Pagination from '@/components/Pagination'
 import type { OrdersQueryParams } from '@/types'
-
-const STATUS_COLORS: Record<string, string> = {
-  pending: 'badge-warning',
-  pending_payment: 'badge-warning',
-  paid: 'badge-info',
-  processing: 'badge-info',
-  shipped: 'badge-info',
-  delivered: 'badge-success',
-  cancelled: 'badge-danger',
-  payment_failed: 'badge-danger',
-}
+import {
+  ORDER_STATUSES,
+  getOrderDiscountAmount,
+  getOrderFinalPrice,
+  getOrderStatusColor,
+  getOrderStatusLabel,
+  isOrderCancellable,
+} from '@/utils/order'
 
 export default function OrdersPage() {
   const queryClient = useQueryClient()
@@ -67,11 +64,11 @@ export default function OrdersPage() {
           className="input w-40"
         >
           <option value="">All Status</option>
-          <option value="pending">Pending</option>
-          <option value="processing">Processing</option>
-          <option value="shipped">Shipped</option>
-          <option value="delivered">Delivered</option>
-          <option value="cancelled">Cancelled</option>
+          {ORDER_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {getOrderStatusLabel(s)}
+            </option>
+          ))}
         </select>
         <button onClick={handleSearch} className="btn-primary">
           Search
@@ -113,14 +110,19 @@ export default function OrdersPage() {
                     </p>
                   </div>
                   <div className="text-right">
-                    <span
-                      className={`badge ${STATUS_COLORS[order.status] || 'badge-default'}`}
-                    >
-                      {order.status}
+                    <span className={`badge ${getOrderStatusColor(order.status)}`}>
+                      {getOrderStatusLabel(order.status)}
                     </span>
-                    <p className="font-bold text-gray-900 mt-1">
-                      ${order.total_price?.toFixed(2)}
-                    </p>
+                    <div className="mt-1 flex items-baseline justify-end gap-2">
+                      {getOrderDiscountAmount(order) > 0 && (
+                        <span className="text-xs text-gray-400 line-through">
+                          ${order.total_price?.toFixed(2)}
+                        </span>
+                      )}
+                      <p className="font-bold text-gray-900">
+                        ${getOrderFinalPrice(order).toFixed(2)}
+                      </p>
+                    </div>
                   </div>
                 </div>
 
@@ -145,7 +147,7 @@ export default function OrdersPage() {
                   >
                     View Details
                   </Link>
-                  {order.status === 'pending' && (
+                  {isOrderCancellable(order.status) && (
                     <button
                       onClick={() => cancelMutation.mutate(order.id)}
                       disabled={cancelMutation.isPending}

@@ -6,9 +6,16 @@ import (
 	"goshop/pkg/paging"
 )
 
+type OrderUser struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+}
+
 type Order struct {
 	ID             string       `json:"id"`
 	Code           string       `json:"code"`
+	UserID         string       `json:"user_id"`
+	User           *OrderUser   `json:"user,omitempty"`
 	Lines          []*OrderLine `json:"lines"`
 	TotalPrice     float64      `json:"total_price"`
 	DiscountAmount float64      `json:"discount_amount"`
@@ -20,9 +27,11 @@ type Order struct {
 }
 
 type OrderLine struct {
-	Product  Product `json:"product,omitempty"`
-	Quantity uint    `json:"quantity"`
-	Price    float64 `json:"price"`
+	ID        string  `json:"id"`
+	ProductID string  `json:"product_id"`
+	Product   Product `json:"product,omitempty"`
+	Quantity  uint    `json:"quantity"`
+	Price     float64 `json:"price"`
 }
 
 type PlaceOrderReq struct {

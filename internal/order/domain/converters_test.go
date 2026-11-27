@@ -32,16 +32,23 @@ func TestOrderFromModel(t *testing.T) {
 	o := OrderFromModel(&model.Order{
 		ID:         "o1",
 		Code:       "C",
+		UserID:     "u1",
+		User:       &model.User{ID: "u1", Email: "buyer@example.com"},
 		TotalPrice: 100,
 		Status:     model.OrderStatusNew,
 		Lines: []*model.OrderLine{
-			{Quantity: 2, Price: 5, Product: &model.Product{ID: "p1", Code: "PC", Name: "n", Price: 5}},
+			{ID: "ol1", ProductID: "p1", Quantity: 2, Price: 5, Product: &model.Product{ID: "p1", Code: "PC", Name: "n", Price: 5}},
 			nil,
 		},
 	})
 	assert.Equal(t, "o1", o.ID)
+	assert.Equal(t, "u1", o.UserID)
+	assert.NotNil(t, o.User)
+	assert.Equal(t, "buyer@example.com", o.User.Email)
 	assert.Equal(t, "new", o.Status)
 	assert.Len(t, o.Lines, 2)
+	assert.Equal(t, "ol1", o.Lines[0].ID)
+	assert.Equal(t, "p1", o.Lines[0].ProductID)
 	assert.Equal(t, "p1", o.Lines[0].Product.ID)
 	assert.Nil(t, o.Lines[1])
 }

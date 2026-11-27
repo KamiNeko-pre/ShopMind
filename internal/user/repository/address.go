@@ -64,13 +64,13 @@ func (r *addressRepo) SetDefault(ctx context.Context, id, userID string) error {
 		return err
 	}
 
-	return r.db.WithTransaction(func() error {
-		if err := r.db.GetDB().Model(&model.Address{}).
+	return r.db.RunInTx(ctx, func(txDB dbs.Database) error {
+		if err := txDB.GetDB().WithContext(ctx).Model(&model.Address{}).
 			Where("user_id = ?", userID).
 			Update("is_default", false).Error; err != nil {
 			return err
 		}
 		address.IsDefault = true
-		return r.db.Update(ctx, address)
+		return txDB.Update(ctx, address)
 	})
 }

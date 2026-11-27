@@ -59,7 +59,8 @@ func (h *OrderHandler) GetOrderByID(ctx context.Context, req *pb.GetOrderByIDReq
 		return nil, apperror.WrapMessage(apperror.ErrBadRequest, nil, "ID is required").GRPCStatus()
 	}
 
-	order, err := h.service.GetOrderByID(ctx, req.Id)
+	actorRole, _ := ctx.Value("role").(string)
+	order, err := h.service.GetOrderForActor(ctx, req.Id, userID, actorRole)
 	if err != nil {
 		logger.Error("Failed to get order ", err)
 		return nil, apperror.ToGRPCStatus(err)

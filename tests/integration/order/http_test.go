@@ -993,3 +993,84 @@ func TestOrderAPI_GetMyOrdersNotMine(t *testing.T) {
 	assert.Equal(t, http.StatusOK, writer.Code)
 	assert.Equal(t, 0, len(res.Orders))
 }
+
+func TestOrderAPI_GetOrderByIDForbidden_IDOR(t *testing.T) {
+	owner := userModel.User{Email: "idor-owner@test.com", Password: "x", Role: "customer"}
+	_ = dbTest.Create(context.Background(), &owner)
+	defer cleanData(&owner)
+
+	o := model.Order{UserID: owner.ID, Status: model.OrderStatusNew}
+	_ = dbTest.Create(context.Background(), &o)
+
+	// Another customer must receive 403 Forbidden.
+	writer := makeRequest("GET", fmt.Sprintf("/api/v1/orders/%s", o.ID), nil, accessToken())
+	assert.Equal(t, http.StatusForbidden, writer.Code)
+
+	// Admin must be allowed to inspect any customer's order.
+	var admin userModel.User
+	_ = dbTest.GetDB().Where("email = ?", "admin@test.com").First(&admin).Error
+	adminToken := jtoken.GenerateAccessToken(map[string]interface{}{"id": admin.ID, "email": admin.Email, "role": "admin"})
+	adminWriter := makeRequest("GET", fmt.Sprintf("/api/v1/orders/%s", o.ID), nil, adminToken)
+	assert.Equal(t, http.StatusOK, adminWriter.Code)
+}
+
+func TestOrderAPI_CancelOrderInProgressRejected(t *testing.T) {
+	u := userModel.User{Email: "inprog-owner@test.com", Password: "x", Role: "customer"}
+	_ = dbTest.Create(context.Background(), &u)
+	token := jtoken.GenerateAccessToken(map[string]interface{}{"id": u.ID, "role": "customer"})
+	defer cleanData(&u)
+
+	o := model.Order{UserID: u.ID, Status: model.OrderStatusInProgress}
+	_ = dbTest.Create(context.Background(), &o)
+
+	writer := makeRequest("PUT", fmt.Sprintf("/api/v1/orders/%s/cancel", o.ID), nil, token)
+	assert.Equal(t, http.StatusUnprocessableEntity, writer.Code)
+}
+
+func TestOrderAPI_AdminListOrders(t *testing.T) {
+	buyer := userModel.User{Email: "adminlist-buyer@test.com", Password: "x", Role: "customer"}
+	_ = dbTest.Create(context.Background(), &buyer)
+	defer cleanData(&buyer)
+
+	p1 := productModel.Product{Name: "admin-prod-1", Description: "d", Price: 12, StockQuantity: 10}
+	_ = dbTest.Create(context.Background(), &p1)
+
+	o := model.Order{
+		UserID: buyer.ID,
+		Lines:  []*model.OrderLine{{ProductID: p1.ID, Quantity: 2, Price: 24}},
+		Status: model.OrderStatusPendingPayment,
+	}
+	_ = dbTest.Create(context.Background(), &o)
+
+	// Non-admin must get 403 Forbidden.
+	custWriter := makeRequest("GET", "/api/v1/admin/orders", nil, accessToken())
+	assert.Equal(t, http.StatusForbidden, custWriter.Code)
+
+	// Admin gets all buyers' orders with User and Line.ProductID populated.
+	var admin userModel.User
+	_ = dbTest.GetDB().Where("email = ?", "admin@test.com").First(&admin).Error
+	adminToken := jtoken.GenerateAccessToken(map[string]interface{}{"id": admin.ID, "email": admin.Email, "role": "admin"})
+	adminWriter := makeRequest("GET", "/api/v1/admin/orders", nil, adminToken)
+	assert.Equal(t, http.StatusOK, adminWriter.Code)
+
+	var res domain.ListOrderRes
+	parseResponseResult(adminWriter.Body.Bytes(), &res)
+	assert.GreaterOrEqual(t, len(res.Orders), 1)
+	var found *domain.Order
+	for _, item := range res.Orders {
+		if item.ID == o.ID {
+			found = item
+			break
+		}
+	}
+	if assert.NotNil(t, found) {
+		assert.Equal(t, buyer.ID, found.UserID)
+		if assert.NotNil(t, found.User) {
+			assert.Equal(t, buyer.Email, found.User.Email)
+		}
+		if assert.Len(t, found.Lines, 1) {
+			assert.NotEmpty(t, found.Lines[0].ID)
+			assert.Equal(t, p1.ID, found.Lines[0].ProductID)
+		}
+	}
+}

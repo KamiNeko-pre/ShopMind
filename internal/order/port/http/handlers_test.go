@@ -18,6 +18,7 @@ import (
 	"goshop/internal/order/model"
 	"goshop/internal/order/service/mocks"
 	productMocks "goshop/internal/product/service/mocks"
+	"goshop/pkg/apperror"
 	"goshop/pkg/config"
 	"goshop/pkg/paging"
 	"goshop/pkg/response"
@@ -200,8 +201,9 @@ func (suite *OrderHandlerTestSuite) TestGetOrderByID() {
 			name: "Success",
 			setup: func(ctx *gin.Context) {
 				ctx.Set("userId", "123456")
+				ctx.Set("role", "customer")
 				ctx.AddParam("id", "orderId1")
-				suite.mockService.On("GetOrderByID", mock.Anything, "orderId1").
+				suite.mockService.On("GetOrderForActor", mock.Anything, "orderId1", "123456", "customer").
 					Return(
 						&model.Order{
 							ID:         "orderId1",
@@ -221,6 +223,22 @@ func (suite *OrderHandlerTestSuite) TestGetOrderByID() {
 				suite.Equal(float64(5), orderRes.TotalPrice)
 				suite.Equal(string(model.OrderStatusNew), orderRes.Status)
 				suite.Equal(0, len(orderRes.Lines))
+			},
+		},
+		{
+			name: "Forbidden",
+			setup: func(ctx *gin.Context) {
+				ctx.Set("userId", "intruder")
+				ctx.Set("role", "customer")
+				ctx.AddParam("id", "orderId1")
+				suite.mockService.On("GetOrderForActor", mock.Anything, "orderId1", "intruder", "customer").
+					Return(nil, apperror.ErrForbidden).Times(1)
+			},
+			expected: http.StatusForbidden,
+			checkBody: func(writer *httptest.ResponseRecorder) {
+				var res response.Response
+				_ = json.Unmarshal(writer.Body.Bytes(), &res)
+				suite.NotNil(res.Error)
 			},
 		},
 		{
@@ -252,7 +270,7 @@ func (suite *OrderHandlerTestSuite) TestGetOrderByID() {
 			setup: func(ctx *gin.Context) {
 				ctx.Set("userId", "123456")
 				ctx.AddParam("id", "orderId1")
-				suite.mockService.On("GetOrderByID", mock.Anything, "orderId1").
+				suite.mockService.On("GetOrderForActor", mock.Anything, "orderId1", "123456", "").
 					Return(nil, errors.New("error")).Times(1)
 			},
 			expected: http.StatusNotFound,
@@ -457,4 +475,55 @@ func (suite *OrderHandlerTestSuite) TestCancelOrder() {
 			}
 		})
 	}
+}
+
+func (suite *OrderHandlerTestSuite) TestGetAdminOrders() {
+	suite.Run("Success", func() {
+		suite.SetupTest()
+		ctx, writer := suite.prepareContext(nil)
+		suite.mockService.On("GetAllOrders", mock.Anything, mock.Anything).
+			Return(
+				[]*model.Order{
+					{
+						ID:         "orderId1",
+						UserID:     "buyer-1",
+						User:       &model.User{ID: "buyer-1", Email: "buyer@test.com"},
+						TotalPrice: 20,
+						Status:     model.OrderStatusPendingPayment,
+						Lines:      []*model.OrderLine{{ID: "ol1", ProductID: "p1", Quantity: 2, Price: 20}},
+					},
+				},
+				&paging.Pagination{Total: 1, CurrentPage: 1},
+				nil,
+			).Times(1)
+		suite.handler.GetAdminOrders(ctx)
+		suite.Equal(http.StatusOK, writer.Code)
+
+		var res response.Response
+		var orderRes domain.ListOrderRes
+		_ = json.Unmarshal(writer.Body.Bytes(), &res)
+		_ = utils.Copy(&orderRes, &res.Result)
+		suite.Len(orderRes.Orders, 1)
+		suite.Equal("buyer-1", orderRes.Orders[0].UserID)
+		suite.NotNil(orderRes.Orders[0].User)
+		suite.Equal("buyer@test.com", orderRes.Orders[0].User.Email)
+		suite.Equal("p1", orderRes.Orders[0].Lines[0].ProductID)
+	})
+
+	suite.Run("InvalidQuery", func() {
+		suite.SetupTest()
+		ctx, writer := suite.prepareContext(nil)
+		ctx.Request.URL, _ = url.Parse("?page=abc")
+		suite.handler.GetAdminOrders(ctx)
+		suite.Equal(http.StatusBadRequest, writer.Code)
+	})
+
+	suite.Run("ServiceError", func() {
+		suite.SetupTest()
+		ctx, writer := suite.prepareContext(nil)
+		suite.mockService.On("GetAllOrders", mock.Anything, mock.Anything).
+			Return(nil, nil, errors.New("db err")).Times(1)
+		suite.handler.GetAdminOrders(ctx)
+		suite.Equal(http.StatusInternalServerError, writer.Code)
+	})
 }

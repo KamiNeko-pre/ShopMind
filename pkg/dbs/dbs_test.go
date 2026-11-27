@@ -3,6 +3,7 @@ package dbs
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
@@ -237,6 +238,70 @@ func (s *DatabaseTestSuite) TestWithTransaction_BeginError() {
 		return nil
 	})
 	s.NotNil(err)
+}
+
+func (s *DatabaseTestSuite) TestRunInTx_Success() {
+	s.mock.ExpectBegin()
+	s.mock.ExpectCommit()
+
+	called := false
+	err := s.db.RunInTx(context.Background(), func(txDB Database) error {
+		called = true
+		s.NotNil(txDB)
+		s.NotSame(s.db, txDB)
+		s.NotEqual(s.gormDB, txDB.GetDB())
+		return nil
+	})
+	s.NoError(err)
+	s.True(called)
+	s.Equal(s.gormDB, s.db.GetDB(), "shared db must never be mutated")
+}
+
+func (s *DatabaseTestSuite) TestRunInTx_FunctionError() {
+	s.mock.ExpectBegin()
+	s.mock.ExpectRollback()
+
+	err := s.db.RunInTx(context.Background(), func(_ Database) error {
+		return errors.New("tx error")
+	})
+	s.Error(err)
+	s.Equal(s.gormDB, s.db.GetDB())
+}
+
+func (s *DatabaseTestSuite) TestRunInTx_BeginError() {
+	s.mock.ExpectBegin().WillReturnError(errors.New("begin error"))
+
+	err := s.db.RunInTx(context.Background(), func(_ Database) error {
+		return nil
+	})
+	s.Error(err)
+}
+
+func TestRunInTx_ConcurrentRaceFree(t *testing.T) {
+	gormDB, mock := newMockGormDB(t)
+	mock.MatchExpectationsInOrder(false)
+	const workers = 16
+	for i := 0; i < workers; i++ {
+		mock.ExpectBegin()
+		mock.ExpectCommit()
+	}
+
+	db := &database{db: gormDB}
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := db.RunInTx(context.Background(), func(txDB Database) error {
+				assert.NotSame(t, db, txDB)
+				assert.NotNil(t, txDB.GetDB())
+				return nil
+			})
+			assert.NoError(t, err)
+			assert.Same(t, gormDB, db.GetDB())
+		}()
+	}
+	wg.Wait()
 }
 
 func (s *DatabaseTestSuite) TestAutoMigrate() {
