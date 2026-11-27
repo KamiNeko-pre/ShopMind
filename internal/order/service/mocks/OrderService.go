@@ -8,7 +8,9 @@ import (
 	"context"
 	"goshop/internal/order/domain"
 	"goshop/internal/order/model"
+	"goshop/pkg/dbs"
 	"goshop/pkg/paging"
+	"time"
 
 	mock "github.com/stretchr/testify/mock"
 )
@@ -544,4 +546,36 @@ func (_mock *OrderService) GetAllOrders(ctx context.Context, req *domain.ListOrd
 		r2 = ret.Error(2)
 	}
 	return r0, r1, r2
+}
+
+// PlaceOrderInTx provides a mock function for the type OrderService
+func (_mock *OrderService) PlaceOrderInTx(ctx context.Context, txDB dbs.Database, req *domain.PlaceOrderReq) (*model.Order, error) {
+	ret := _mock.Called(ctx, txDB, req)
+	if len(ret) == 0 {
+		panic("no return value specified for PlaceOrderInTx")
+	}
+	if fn, ok := ret.Get(0).(func(context.Context, dbs.Database, *domain.PlaceOrderReq) (*model.Order, error)); ok {
+		return fn(ctx, txDB, req)
+	}
+	var r0 *model.Order
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).(*model.Order)
+	}
+	return r0, ret.Error(1)
+}
+
+// ExecutePaidCancelInTx provides a mock function for the type OrderService
+func (_mock *OrderService) ExecutePaidCancelInTx(ctx context.Context, txDB dbs.Database, orderID string, expectedUpdatedAt *time.Time) (*model.Order, error) {
+	ret := _mock.Called(ctx, txDB, orderID, expectedUpdatedAt)
+	if len(ret) == 0 {
+		panic("no return value specified for ExecutePaidCancelInTx")
+	}
+	if fn, ok := ret.Get(0).(func(context.Context, dbs.Database, string, *time.Time) (*model.Order, error)); ok {
+		return fn(ctx, txDB, orderID, expectedUpdatedAt)
+	}
+	var r0 *model.Order
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).(*model.Order)
+	}
+	return r0, ret.Error(1)
 }

@@ -192,3 +192,11 @@ func (_m *ProductRepository) ReleaseReservation(ctx context.Context, id string, 
 	}
 	return ret.Error(0)
 }
+
+func (_m *ProductRepository) RestoreStock(ctx context.Context, id string, qty int) error {
+	ret := _m.Called(ctx, id, qty)
+	if fn, ok := ret.Get(0).(func(context.Context, string, int) error); ok {
+		return fn(ctx, id, qty)
+	}
+	return ret.Error(0)
+}

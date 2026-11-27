@@ -52,6 +52,9 @@ func (s *stubRepo) Update(ctx context.Context, p *model.Payment) error {
 func (s *stubRepo) RecordProviderEvent(ctx context.Context, provider, eventID string) error {
 	return s.recordFn(ctx, provider, eventID)
 }
+func (s *stubRepo) MarkRefundPendingInTx(_ context.Context, _, _, _, _ string) (*model.PaymentRefund, error) {
+	return nil, nil
+}
 
 type stubOrderQuery struct {
 	getFn func(ctx context.Context, id string) (*orderModel.Order, error)

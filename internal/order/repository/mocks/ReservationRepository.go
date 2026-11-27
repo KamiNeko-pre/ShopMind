@@ -46,6 +46,18 @@ func (_m *ReservationRepository) FindActiveByOrderID(ctx context.Context, orderI
 	return r0, ret.Error(1)
 }
 
+func (_m *ReservationRepository) FindCommittedByOrderID(ctx context.Context, orderID string) ([]*model.StockReservation, error) {
+	ret := _m.Called(ctx, orderID)
+	var r0 []*model.StockReservation
+	if fn, ok := ret.Get(0).(func(context.Context, string) ([]*model.StockReservation, error)); ok {
+		return fn(ctx, orderID)
+	}
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).([]*model.StockReservation)
+	}
+	return r0, ret.Error(1)
+}
+
 func (_m *ReservationRepository) FindExpired(ctx context.Context, now time.Time, limit int) ([]*model.StockReservation, error) {
 	ret := _m.Called(ctx, now, limit)
 	var r0 []*model.StockReservation

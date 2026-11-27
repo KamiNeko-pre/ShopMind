@@ -34,6 +34,8 @@ const LowStockThreshold = 5
 //go:generate mockery --name=OrderService
 type OrderService interface {
 	PlaceOrder(ctx context.Context, req *domain.PlaceOrderReq) (*model.Order, error)
+	// PlaceOrderInTx creates and reserves an order inside a caller-managed transaction.
+	PlaceOrderInTx(ctx context.Context, txDB dbs.Database, req *domain.PlaceOrderReq) (*model.Order, error)
 	GetOrderByID(ctx context.Context, id string) (*model.Order, error)
 	GetOrderForActor(ctx context.Context, orderID, actorID, actorRole string) (*model.Order, error)
 	GetMyOrders(ctx context.Context, req *domain.ListOrderReq) ([]*model.Order, *paging.Pagination, error)
@@ -43,6 +45,10 @@ type OrderService interface {
 	// payment webhook) without ownership checks, releasing active stock reservations
 	// atomically. Idempotent for already-cancelled orders; rejects paid/fulfilled orders.
 	CancelUnpaidOrderSystem(ctx context.Context, orderID string) (*model.Order, error)
+	// ExecutePaidCancelInTx cancels a paid order inside a caller-managed transaction,
+	// checking for status == paid and optional updated_at drift, restoring committed stock
+	// in product_id ASC order, marking reservations released, and flipping order status to cancelled.
+	ExecutePaidCancelInTx(ctx context.Context, txDB dbs.Database, orderID string, expectedUpdatedAt *time.Time) (*model.Order, error)
 	UpdateOrderStatus(ctx context.Context, orderID string, status model.OrderStatus) (*model.Order, error)
 	// MarkOrderPaid commits the order's stock reservations and flips its status to paid. Idempotent
 	// per order: a second call on an already-paid order is a no-op.
@@ -96,100 +102,14 @@ func (s *orderService) PlaceOrder(ctx context.Context, req *domain.PlaceOrderReq
 		return nil, err
 	}
 
-	lines := make([]*model.OrderLine, len(req.Lines))
-	for i, l := range req.Lines {
-		lines[i] = &model.OrderLine{ProductID: l.ProductID, Quantity: l.Quantity}
-	}
-
-	productMap := make(map[string]*model.Product)
-	for _, line := range lines {
-		product, err := s.productRepo.GetProductByID(ctx, line.ProductID)
-		if err != nil {
-			return nil, err
-		}
-		line.Price = product.Price * float64(line.Quantity)
-		productMap[line.ProductID] = product
-	}
-
-	var totalPrice float64
-	for _, line := range lines {
-		totalPrice += line.Price
-	}
-
-	var discountAmount float64
-	var couponCode string
-	var couponID string
-	if req.CouponCode != "" {
-		discount, coupon, err := s.couponSvc.Apply(ctx, req.CouponCode, totalPrice)
-		if err != nil {
-			return nil, err
-		}
-		discountAmount = discount
-		couponCode = coupon.Code
-		couponID = coupon.ID
-	}
-
-	// Reserve stock + create order + persist reservations + bump coupon usage atomically.
-	// Reservations hold inventory until payment clears or the sweeper releases them.
-	// Sort lines by ProductID ASC when reserving stock to prevent AB-BA deadlocks.
-	sortedLines := append([]*model.OrderLine(nil), lines...)
-	sort.Slice(sortedLines, func(i, j int) bool {
-		return sortedLines[i].ProductID < sortedLines[j].ProductID
-	})
-
 	var order *model.Order
-	expiresAt := time.Now().Add(ReservationTTL)
 	txErr := s.db.RunInTx(ctx, func(txDB dbs.Database) error {
-		txOrderRepo, txProductRepo, txReservationRepo, txCouponRepo := s.txRepos(txDB)
-
-		o, err := txOrderRepo.CreateOrder(ctx, req.UserID, lines, couponCode, discountAmount)
-		if err != nil {
-			return err
-		}
-		o.Status = model.OrderStatusPendingPayment
-		if err := txOrderRepo.UpdateOrder(ctx, o); err != nil {
-			return err
-		}
-
-		reservations := make([]*model.StockReservation, 0, len(sortedLines))
-		for _, line := range sortedLines {
-			qty := int(line.Quantity) //nolint:gosec // bounded by validation (lte=5 lines, uint qty)
-			if err := txProductRepo.ReserveStock(ctx, line.ProductID, qty); err != nil {
-				if errors.Is(err, orderRepo.ErrInsufficientStock) {
-					return &InsufficientStockError{ProductID: line.ProductID, Requested: qty}
-				}
-				return fmt.Errorf("reserve stock for product %s: %w", line.ProductID, err)
-			}
-			reservations = append(reservations, &model.StockReservation{
-				OrderID:   o.ID,
-				ProductID: line.ProductID,
-				Quantity:  qty,
-				Status:    model.ReservationStatusActive,
-				ExpiresAt: expiresAt,
-			})
-		}
-		if err := txReservationRepo.CreateMany(ctx, reservations); err != nil {
-			return fmt.Errorf("persist reservations: %w", err)
-		}
-
-		if couponID != "" {
-			if txCouponRepo != nil {
-				if err := txCouponRepo.IncrUsedCount(ctx, couponID); err != nil {
-					return fmt.Errorf("increment coupon usage: %w", err)
-				}
-			} else if err := s.couponSvc.IncrUsedCount(ctx, couponID); err != nil {
-				return fmt.Errorf("increment coupon usage: %w", err)
-			}
-		}
-		order = o
-		return nil
+		var err error
+		order, err = s.PlaceOrderInTx(ctx, txDB, req)
+		return err
 	})
 	if txErr != nil {
 		return nil, txErr
-	}
-
-	for _, line := range order.Lines {
-		line.Product = productMap[line.ProductID]
 	}
 
 	go func(orderID, userID string) {
@@ -206,6 +126,105 @@ func (s *orderService) PlaceOrder(ctx context.Context, req *domain.PlaceOrderReq
 	}(order.ID, req.UserID)
 
 	return order, nil
+}
+
+func (s *orderService) PlaceOrderInTx(ctx context.Context, txDB dbs.Database, req *domain.PlaceOrderReq) (*model.Order, error) {
+	if txDB == nil {
+		return nil, errors.New("place order in tx: txDB is nil")
+	}
+	if err := s.validator.ValidateStruct(req); err != nil {
+		return nil, err
+	}
+
+	txOrderRepo, txProductRepo, txReservationRepo, txCouponRepo := s.txRepos(txDB)
+
+	lines := make([]*model.OrderLine, len(req.Lines))
+	for i, l := range req.Lines {
+		lines[i] = &model.OrderLine{ProductID: l.ProductID, Quantity: l.Quantity}
+	}
+
+	productMap := make(map[string]*model.Product)
+	for _, line := range lines {
+		product, err := txProductRepo.GetProductByID(ctx, line.ProductID)
+		if err != nil {
+			return nil, err
+		}
+		line.Price = product.Price * float64(line.Quantity)
+		productMap[line.ProductID] = product
+	}
+
+	var totalPrice float64
+	for _, line := range lines {
+		totalPrice += line.Price
+	}
+
+	var discountAmount float64
+	var couponCode string
+	var couponID string
+	if req.CouponCode != "" {
+		discount, coupon, err := s.couponSvc.ApplyForUser(ctx, req.CouponCode, req.UserID, totalPrice)
+		if err != nil {
+			return nil, err
+		}
+		discountAmount = discount
+		couponCode = coupon.Code
+		couponID = coupon.ID
+	}
+
+	// Reserve stock + create order + persist reservations + bump coupon usage atomically.
+	// Reservations hold inventory until payment clears or the sweeper releases them.
+	// Sort lines by ProductID ASC when reserving stock to prevent AB-BA deadlocks.
+	sortedLines := append([]*model.OrderLine(nil), lines...)
+	sort.Slice(sortedLines, func(i, j int) bool {
+		return sortedLines[i].ProductID < sortedLines[j].ProductID
+	})
+
+	o, err := txOrderRepo.CreateOrder(ctx, req.UserID, lines, couponCode, discountAmount)
+	if err != nil {
+		return nil, err
+	}
+	o.Status = model.OrderStatusPendingPayment
+	if err := txOrderRepo.UpdateOrder(ctx, o); err != nil {
+		return nil, err
+	}
+
+	expiresAt := time.Now().Add(ReservationTTL)
+	reservations := make([]*model.StockReservation, 0, len(sortedLines))
+	for _, line := range sortedLines {
+		qty := int(line.Quantity) //nolint:gosec // bounded by validation (lte=5 lines, uint qty)
+		if err := txProductRepo.ReserveStock(ctx, line.ProductID, qty); err != nil {
+			if errors.Is(err, orderRepo.ErrInsufficientStock) {
+				return nil, &InsufficientStockError{ProductID: line.ProductID, Requested: qty}
+			}
+			return nil, fmt.Errorf("reserve stock for product %s: %w", line.ProductID, err)
+		}
+		reservations = append(reservations, &model.StockReservation{
+			OrderID:   o.ID,
+			ProductID: line.ProductID,
+			Quantity:  qty,
+			Status:    model.ReservationStatusActive,
+			ExpiresAt: expiresAt,
+		})
+	}
+	if err := txReservationRepo.CreateMany(ctx, reservations); err != nil {
+		return nil, fmt.Errorf("persist reservations: %w", err)
+	}
+
+	if couponID != "" {
+		if txCouponRepo != nil {
+			if err := txCouponRepo.IncrUsedCountForUser(ctx, couponID, req.UserID); err != nil {
+				return nil, fmt.Errorf("increment coupon usage: %w", err)
+			}
+		} else if err := s.couponSvc.IncrUsedCount(ctx, couponID); err != nil {
+			return nil, fmt.Errorf("increment coupon usage: %w", err)
+		}
+	}
+
+	for _, line := range o.Lines {
+		line.Product = productMap[line.ProductID]
+	}
+
+	return o, nil
 }
 
 func (s *orderService) GetOrderByID(ctx context.Context, id string) (*model.Order, error) {
@@ -424,6 +443,44 @@ func (s *orderService) CancelUnpaidOrderSystem(ctx context.Context, orderID stri
 		return nil, txErr
 	}
 	return order, nil
+}
+
+func (s *orderService) ExecutePaidCancelInTx(ctx context.Context, txDB dbs.Database, orderID string, expectedUpdatedAt *time.Time) (*model.Order, error) {
+	if txDB == nil {
+		return nil, errors.New("execute paid cancel in tx: txDB is nil")
+	}
+	txOrderRepo, txProductRepo, txReservationRepo, _ := s.txRepos(txDB)
+
+	lockedOrder, err := txOrderRepo.GetOrderByIDForUpdate(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if lockedOrder.Status != model.OrderStatusPaid {
+		return nil, apperror.ErrInvalidStatus
+	}
+	if expectedUpdatedAt != nil &&
+		!lockedOrder.UpdatedAt.UTC().Truncate(time.Microsecond).Equal(expectedUpdatedAt.UTC().Truncate(time.Microsecond)) {
+		return nil, ErrOrderStateDrifted
+	}
+
+	reservations, err := txReservationRepo.FindCommittedByOrderID(ctx, lockedOrder.ID)
+	if err != nil {
+		return nil, err
+	}
+	sortReservationsByProductID(reservations)
+	for _, res := range reservations {
+		if err := txProductRepo.RestoreStock(ctx, res.ProductID, res.Quantity); err != nil {
+			return nil, fmt.Errorf("restore stock for reservation %s: %w", res.ID, err)
+		}
+	}
+	if err := txReservationRepo.UpdateStatus(ctx, reservationIDs(reservations), model.ReservationStatusReleased); err != nil {
+		return nil, err
+	}
+	lockedOrder.Status = model.OrderStatusCancelled
+	if err := txOrderRepo.UpdateOrder(ctx, lockedOrder); err != nil {
+		return nil, err
+	}
+	return lockedOrder, nil
 }
 
 func (s *orderService) SweepExpiredReservations(ctx context.Context, batchSize int) (int, error) {

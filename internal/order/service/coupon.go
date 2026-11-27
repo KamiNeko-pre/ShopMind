@@ -17,6 +17,8 @@ type CouponService interface {
 	GetByCode(ctx context.Context, code string) (*model.Coupon, error)
 	Create(ctx context.Context, req *domain.CreateCouponReq) (*model.Coupon, error)
 	Apply(ctx context.Context, code string, totalPrice float64) (discountAmount float64, coupon *model.Coupon, err error)
+	ApplyForUser(ctx context.Context, code, userID string, totalPrice float64) (discountAmount float64, coupon *model.Coupon, err error)
+	ListActiveForUser(ctx context.Context, userID string) ([]*model.Coupon, error)
 	IncrUsedCount(ctx context.Context, id string) error
 }
 
@@ -52,9 +54,19 @@ func (s *couponSvc) Create(ctx context.Context, req *domain.CreateCouponReq) (*m
 }
 
 func (s *couponSvc) Apply(ctx context.Context, code string, totalPrice float64) (float64, *model.Coupon, error) {
+	return s.ApplyForUser(ctx, code, "", totalPrice)
+}
+
+func (s *couponSvc) ApplyForUser(ctx context.Context, code, userID string, totalPrice float64) (float64, *model.Coupon, error) {
 	coupon, err := s.repo.GetByCode(ctx, code)
 	if err != nil {
 		return 0, nil, apperror.Wrap(apperror.ErrNotFound, err)
+	}
+	if coupon.DeletedAt != nil {
+		return 0, nil, apperror.ErrNotFound
+	}
+	if coupon.AssignedUserID != nil && *coupon.AssignedUserID != "" && *coupon.AssignedUserID != userID {
+		return 0, nil, apperror.ErrForbidden
 	}
 
 	now := time.Now()
@@ -80,6 +92,10 @@ func (s *couponSvc) Apply(ctx context.Context, code string, totalPrice float64) 
 	}
 
 	return discount, coupon, nil
+}
+
+func (s *couponSvc) ListActiveForUser(ctx context.Context, userID string) ([]*model.Coupon, error) {
+	return s.repo.ListActive(ctx, userID, time.Now())
 }
 
 func (s *couponSvc) IncrUsedCount(ctx context.Context, id string) error {

@@ -13,6 +13,7 @@ import (
 	"goshop/internal/order/domain"
 	"goshop/internal/order/model"
 	orderMocks "goshop/internal/order/repository/mocks"
+	"goshop/pkg/apperror"
 )
 
 type CouponServiceTestSuite struct {
@@ -249,4 +250,95 @@ func (suite *CouponServiceTestSuite) TestIncrUsedCount() {
 			}
 		})
 	}
+}
+
+func (suite *CouponServiceTestSuite) TestApplyForUser() {
+	owner := "u1"
+	deletedAt := time.Now()
+
+	suite.Run("Public coupon allowed for any user", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("GetByCode", mock.Anything, "SAVE10").
+			Return(&model.Coupon{ID: "c1", Code: "SAVE10", DiscountType: model.DiscountTypeFixed, DiscountValue: 10}, nil).Once()
+
+		discount, coupon, err := suite.service.ApplyForUser(context.Background(), "SAVE10", "u2", 100)
+		suite.NoError(err)
+		suite.Equal(float64(10), discount)
+		suite.Equal("c1", coupon.ID)
+	})
+
+	suite.Run("Targeted coupon allowed for assigned user", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("GetByCode", mock.Anything, "CMP-12345678").
+			Return(&model.Coupon{
+				ID: "c2", Code: "CMP-12345678",
+				DiscountType: model.DiscountTypeFixed, DiscountValue: 15,
+				AssignedUserID: &owner,
+			}, nil).Once()
+
+		discount, coupon, err := suite.service.ApplyForUser(context.Background(), "CMP-12345678", "u1", 100)
+		suite.NoError(err)
+		suite.Equal(float64(15), discount)
+		suite.Equal("c2", coupon.ID)
+	})
+
+	suite.Run("Targeted coupon rejected for another user", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("GetByCode", mock.Anything, "CMP-12345678").
+			Return(&model.Coupon{
+				ID: "c2", Code: "CMP-12345678",
+				DiscountType: model.DiscountTypeFixed, DiscountValue: 15,
+				AssignedUserID: &owner,
+			}, nil).Once()
+
+		discount, coupon, err := suite.service.ApplyForUser(context.Background(), "CMP-12345678", "u2", 100)
+		suite.ErrorIs(err, apperror.ErrForbidden)
+		suite.Nil(coupon)
+		suite.Equal(float64(0), discount)
+	})
+
+	suite.Run("Apply rejects targeted coupon", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("GetByCode", mock.Anything, "CMP-12345678").
+			Return(&model.Coupon{
+				ID: "c2", Code: "CMP-12345678",
+				DiscountType: model.DiscountTypeFixed, DiscountValue: 15,
+				AssignedUserID: &owner,
+			}, nil).Once()
+
+		_, _, err := suite.service.Apply(context.Background(), "CMP-12345678", 100)
+		suite.ErrorIs(err, apperror.ErrForbidden)
+	})
+
+	suite.Run("Soft-deleted coupon returns ErrNotFound", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("GetByCode", mock.Anything, "DELETED").
+			Return(&model.Coupon{ID: "c3", Code: "DELETED", DeletedAt: &deletedAt}, nil).Once()
+
+		_, _, err := suite.service.ApplyForUser(context.Background(), "DELETED", "u1", 100)
+		suite.ErrorIs(err, apperror.ErrNotFound)
+	})
+}
+
+func (suite *CouponServiceTestSuite) TestListActiveForUser() {
+	suite.Run("Success", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("ListActive", mock.Anything, "u1", mock.Anything).
+			Return([]*model.Coupon{{ID: "c1", Code: "SAVE10"}}, nil).Once()
+
+		got, err := suite.service.ListActiveForUser(context.Background(), "u1")
+		suite.NoError(err)
+		suite.Len(got, 1)
+		suite.Equal("SAVE10", got[0].Code)
+	})
+
+	suite.Run("Repo error", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("ListActive", mock.Anything, "u1", mock.Anything).
+			Return(nil, errors.New("db error")).Once()
+
+		got, err := suite.service.ListActiveForUser(context.Background(), "u1")
+		suite.Error(err)
+		suite.Nil(got)
+	})
 }

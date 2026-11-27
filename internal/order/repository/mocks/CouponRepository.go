@@ -7,6 +7,7 @@ package mocks
 import (
 	"context"
 	"goshop/internal/order/model"
+	"time"
 
 	mock "github.com/stretchr/testify/mock"
 )
@@ -218,4 +219,32 @@ func (_c *CouponRepository_IncrUsedCount_Call) Return(err error) *CouponReposito
 func (_c *CouponRepository_IncrUsedCount_Call) RunAndReturn(run func(ctx context.Context, id string) error) *CouponRepository_IncrUsedCount_Call {
 	_c.Call.Return(run)
 	return _c
+}
+
+func (_m *CouponRepository) ListActive(ctx context.Context, userID string, now time.Time) ([]*model.Coupon, error) {
+	ret := _m.Called(ctx, userID, now)
+	if fn, ok := ret.Get(0).(func(context.Context, string, time.Time) ([]*model.Coupon, error)); ok {
+		return fn(ctx, userID, now)
+	}
+	var r0 []*model.Coupon
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).([]*model.Coupon)
+	}
+	return r0, ret.Error(1)
+}
+
+func (_m *CouponRepository) IncrUsedCountForUser(ctx context.Context, id, userID string) error {
+	ret := _m.Called(ctx, id, userID)
+	if fn, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
+		return fn(ctx, id, userID)
+	}
+	return ret.Error(0)
+}
+
+func (_m *CouponRepository) IssueCompensationCouponInTx(ctx context.Context, c *model.Coupon) error {
+	ret := _m.Called(ctx, c)
+	if fn, ok := ret.Get(0).(func(context.Context, *model.Coupon) error); ok {
+		return fn(ctx, c)
+	}
+	return ret.Error(0)
 }

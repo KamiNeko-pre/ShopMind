@@ -64,6 +64,29 @@ func TestReservationRepo_FindActiveByOrderID_Error(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestReservationRepo_FindCommittedByOrderID(t *testing.T) {
+	g, m := newReservationSQLMockDB(t)
+	dbm := dbsMocks.NewDatabase(t)
+	dbm.On("GetDB").Return(g)
+
+	rows := sqlmock.NewRows([]string{"id"}).AddRow("r1")
+	m.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM "stock_reservations" WHERE order_id = $1 AND status = $2`)).
+		WithArgs("o1", string(model.ReservationStatusCommitted)).WillReturnRows(rows)
+
+	got, err := NewReservationRepository(dbm).FindCommittedByOrderID(context.Background(), "o1")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+}
+
+func TestReservationRepo_FindCommittedByOrderID_Error(t *testing.T) {
+	g, m := newReservationSQLMockDB(t)
+	dbm := dbsMocks.NewDatabase(t)
+	dbm.On("GetDB").Return(g)
+	m.ExpectQuery(`SELECT \* FROM "stock_reservations"`).WillReturnError(errors.New("boom"))
+	_, err := NewReservationRepository(dbm).FindCommittedByOrderID(context.Background(), "o1")
+	require.Error(t, err)
+}
+
 func TestReservationRepo_FindExpired(t *testing.T) {
 	g, m := newReservationSQLMockDB(t)
 	dbm := dbsMocks.NewDatabase(t)

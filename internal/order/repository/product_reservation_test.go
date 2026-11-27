@@ -48,6 +48,9 @@ func TestProductReservation(t *testing.T) {
 	release := func(repo ProductRepository) error {
 		return repo.ReleaseReservation(context.Background(), "p1", 1)
 	}
+	restore := func(repo ProductRepository) error {
+		return repo.RestoreStock(context.Background(), "p1", 2)
+	}
 
 	tests := []struct {
 		name    string
@@ -65,6 +68,10 @@ func TestProductReservation(t *testing.T) {
 		{"release_success", release, outcome{rowsAffected: 1}},
 		{"release_no_rows_sentinel", release, outcome{rowsAffected: 0, wantErrIs: ErrReservationAlreadyReleased}},
 		{"release_db_error", release, outcome{dbErr: errors.New("boom"), wantAnyErr: true}},
+
+		{"restore_success", restore, outcome{rowsAffected: 1}},
+		{"restore_no_rows_error", restore, outcome{rowsAffected: 0, wantErrIs: gorm.ErrRecordNotFound}},
+		{"restore_db_error", restore, outcome{dbErr: errors.New("boom"), wantAnyErr: true}},
 	}
 
 	for _, tt := range tests {
@@ -89,4 +96,12 @@ func TestProductReservation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProductRepository_RestoreStock_InvalidQty(t *testing.T) {
+	dbm := dbsMocks.NewDatabase(t)
+	repo := NewProductRepository(dbm)
+
+	require.Error(t, repo.RestoreStock(context.Background(), "p1", 0))
+	require.Error(t, repo.RestoreStock(context.Background(), "p1", -3))
 }

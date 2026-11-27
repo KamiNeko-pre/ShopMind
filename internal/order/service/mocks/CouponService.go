@@ -311,3 +311,49 @@ func (_c *CouponService_IncrUsedCount_Call) RunAndReturn(run func(ctx context.Co
 	_c.Call.Return(run)
 	return _c
 }
+
+// ApplyForUser provides a mock function for the type CouponService
+func (_mock *CouponService) ApplyForUser(ctx context.Context, code string, userID string, totalPrice float64) (float64, *model.Coupon, error) {
+	ret := _mock.Called(ctx, code, userID, totalPrice)
+	if len(ret) == 0 {
+		panic("no return value specified for ApplyForUser")
+	}
+	if fn, ok := ret.Get(0).(func(context.Context, string, string, float64) (float64, *model.Coupon, error)); ok {
+		return fn(ctx, code, userID, totalPrice)
+	}
+	var r0 float64
+	if fn, ok := ret.Get(0).(func(context.Context, string, string, float64) float64); ok {
+		r0 = fn(ctx, code, userID, totalPrice)
+	} else {
+		r0 = ret.Get(0).(float64)
+	}
+	var r1 *model.Coupon
+	if fn, ok := ret.Get(1).(func(context.Context, string, string, float64) *model.Coupon); ok {
+		r1 = fn(ctx, code, userID, totalPrice)
+	} else if ret.Get(1) != nil {
+		r1 = ret.Get(1).(*model.Coupon)
+	}
+	var r2 error
+	if fn, ok := ret.Get(2).(func(context.Context, string, string, float64) error); ok {
+		r2 = fn(ctx, code, userID, totalPrice)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
+}
+
+// ListActiveForUser provides a mock function for the type CouponService
+func (_mock *CouponService) ListActiveForUser(ctx context.Context, userID string) ([]*model.Coupon, error) {
+	ret := _mock.Called(ctx, userID)
+	if len(ret) == 0 {
+		panic("no return value specified for ListActiveForUser")
+	}
+	if fn, ok := ret.Get(0).(func(context.Context, string) ([]*model.Coupon, error)); ok {
+		return fn(ctx, userID)
+	}
+	var r0 []*model.Coupon
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).([]*model.Coupon)
+	}
+	return r0, ret.Error(1)
+}

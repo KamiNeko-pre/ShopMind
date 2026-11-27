@@ -222,7 +222,7 @@ func (suite *OrderServiceTestSuite) TestPlaceOrder() {
 				Lines: []domain.PlaceOrderLineReq{{ProductID: "productID", Quantity: 2}},
 			},
 			setup: func() {
-				suite.mockCouponSvc.On("Apply", mock.Anything, "SAVE10", float64(20)).
+				suite.mockCouponSvc.On("ApplyForUser", mock.Anything, "SAVE10", "userID", float64(20)).
 					Return(float64(2), &model.Coupon{ID: "c1", Code: "SAVE10"}, nil).Times(1)
 				suite.mockCouponSvc.On("IncrUsedCount", mock.Anything, "c1").Return(nil).Times(1)
 				happyPath("SAVE10", float64(2))
@@ -237,7 +237,7 @@ func (suite *OrderServiceTestSuite) TestPlaceOrder() {
 			setup: func() {
 				suite.mockProductRepo.On("GetProductByID", mock.Anything, "productID").
 					Return(&model.Product{Name: "product", Price: 10.0}, nil).Times(1)
-				suite.mockCouponSvc.On("Apply", mock.Anything, "INVALID", float64(20)).
+				suite.mockCouponSvc.On("ApplyForUser", mock.Anything, "INVALID", "userID", float64(20)).
 					Return(float64(0), (*model.Coupon)(nil), errors.New("coupon not found")).Times(1)
 			},
 			wantErr: true,
@@ -267,7 +267,7 @@ func (suite *OrderServiceTestSuite) TestPlaceOrder() {
 			setup: func() {
 				suite.mockProductRepo.On("GetProductByID", mock.Anything, "productID").
 					Return(&model.Product{Name: "product", Price: 10.0}, nil).Times(1)
-				suite.mockCouponSvc.On("Apply", mock.Anything, "SAVE10", float64(20)).
+				suite.mockCouponSvc.On("ApplyForUser", mock.Anything, "SAVE10", "userID", float64(20)).
 					Return(float64(2), &model.Coupon{ID: "c1", Code: "SAVE10"}, nil).Times(1)
 				suite.mockRepo.On("CreateOrder", mock.Anything, "userID", mock.Anything, "SAVE10", float64(2)).
 					Return(&model.Order{ID: "orderID", UserID: "userID", Lines: []*model.OrderLine{{ProductID: "productID", Quantity: 2}}}, nil).Times(1)
@@ -669,4 +669,167 @@ func (suite *OrderServiceTestSuite) TestCancelUnpaidOrderSystem() {
 			}
 		})
 	}
+}
+
+func (suite *OrderServiceTestSuite) TestPlaceOrderInTx() {
+	suite.Run("Nil txDB rejected", func() {
+		suite.SetupTest()
+		_, err := suite.service.PlaceOrderInTx(context.Background(), nil, &domain.PlaceOrderReq{
+			UserID: "userID",
+			Lines:  []domain.PlaceOrderLineReq{{ProductID: "p1", Quantity: 1}},
+		})
+		suite.Error(err)
+	})
+
+	suite.Run("Success with coupon inside caller txDB", func() {
+		suite.SetupTest()
+		suite.mockProductRepo.On("GetProductByID", mock.Anything, "p1").
+			Return(&model.Product{ID: "p1", Name: "product", Price: 10}, nil).Once()
+		suite.mockCouponSvc.On("ApplyForUser", mock.Anything, "CMP-123", "userID", float64(20)).
+			Return(float64(5), &model.Coupon{ID: "c1", Code: "CMP-123"}, nil).Once()
+		suite.mockRepo.On("CreateOrder", mock.Anything, "userID", mock.Anything, "CMP-123", float64(5)).
+			Return(&model.Order{ID: "o1", UserID: "userID", Lines: []*model.OrderLine{{ProductID: "p1", Quantity: 2}}}, nil).Once()
+		suite.mockRepo.On("UpdateOrder", mock.Anything, mock.Anything).Return(nil).Once()
+		suite.mockProductRepo.On("ReserveStock", mock.Anything, "p1", 2).Return(nil).Once()
+		suite.mockReservationRepo.On("CreateMany", mock.Anything, mock.Anything).Return(nil).Once()
+		suite.mockCouponSvc.On("IncrUsedCount", mock.Anything, "c1").Return(nil).Once()
+
+		order, err := suite.service.PlaceOrderInTx(context.Background(), suite.mockDB, &domain.PlaceOrderReq{
+			UserID:     "userID",
+			CouponCode: "CMP-123",
+			Lines:      []domain.PlaceOrderLineReq{{ProductID: "p1", Quantity: 2}},
+		})
+		suite.NoError(err)
+		suite.Require().NotNil(order)
+		suite.Equal("o1", order.ID)
+		suite.Equal(model.OrderStatusPendingPayment, order.Status)
+		suite.Require().Len(order.Lines, 1)
+		suite.NotNil(order.Lines[0].Product)
+	})
+
+	suite.Run("Targeted coupon ownership error propagates", func() {
+		suite.SetupTest()
+		suite.mockProductRepo.On("GetProductByID", mock.Anything, "p1").
+			Return(&model.Product{ID: "p1", Name: "product", Price: 10}, nil).Once()
+		suite.mockCouponSvc.On("ApplyForUser", mock.Anything, "CMP-OTHER", "userID", float64(20)).
+			Return(float64(0), (*model.Coupon)(nil), apperror.ErrForbidden).Once()
+
+		_, err := suite.service.PlaceOrderInTx(context.Background(), suite.mockDB, &domain.PlaceOrderReq{
+			UserID:     "userID",
+			CouponCode: "CMP-OTHER",
+			Lines:      []domain.PlaceOrderLineReq{{ProductID: "p1", Quantity: 2}},
+		})
+		suite.ErrorIs(err, apperror.ErrForbidden)
+	})
+}
+
+func (suite *OrderServiceTestSuite) TestExecutePaidCancelInTx() {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	suite.Run("Nil txDB rejected", func() {
+		suite.SetupTest()
+		_, err := suite.service.ExecutePaidCancelInTx(context.Background(), nil, "o1", &now)
+		suite.Error(err)
+	})
+
+	suite.Run("Success restores stock in product_id ASC order and marks cancelled", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
+			Return(&model.Order{ID: "o1", UserID: "u1", Status: model.OrderStatusPaid, UpdatedAt: now}, nil).Once()
+		suite.mockReservationRepo.On("FindCommittedByOrderID", mock.Anything, "o1").
+			Return([]*model.StockReservation{
+				{ID: "r2", ProductID: "p2", Quantity: 3, Status: model.ReservationStatusCommitted},
+				{ID: "r1", ProductID: "p1", Quantity: 1, Status: model.ReservationStatusCommitted},
+			}, nil).Once()
+
+		var restoreOrder []string
+		suite.mockProductRepo.On("RestoreStock", mock.Anything, "p1", 1).
+			Run(func(args mock.Arguments) { restoreOrder = append(restoreOrder, args.String(1)) }).
+			Return(nil).Once()
+		suite.mockProductRepo.On("RestoreStock", mock.Anything, "p2", 3).
+			Run(func(args mock.Arguments) { restoreOrder = append(restoreOrder, args.String(1)) }).
+			Return(nil).Once()
+		suite.mockReservationRepo.On("UpdateStatus", mock.Anything, []string{"r1", "r2"}, model.ReservationStatusReleased).
+			Return(nil).Once()
+		suite.mockRepo.On("UpdateOrder", mock.Anything, mock.MatchedBy(func(o *model.Order) bool {
+			return o.ID == "o1" && o.Status == model.OrderStatusCancelled
+		})).Return(nil).Once()
+
+		order, err := suite.service.ExecutePaidCancelInTx(context.Background(), suite.mockDB, "o1", &now)
+		suite.NoError(err)
+		suite.Require().NotNil(order)
+		suite.Equal(model.OrderStatusCancelled, order.Status)
+		suite.Equal([]string{"p1", "p2"}, restoreOrder)
+	})
+
+	suite.Run("Rejects non-paid status", func() {
+		for _, st := range []model.OrderStatus{
+			model.OrderStatusPendingPayment,
+			model.OrderStatusCancelled,
+			model.OrderStatusInProgress,
+			model.OrderStatusDone,
+		} {
+			suite.SetupTest()
+			suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
+				Return(&model.Order{ID: "o1", Status: st, UpdatedAt: now}, nil).Once()
+
+			_, err := suite.service.ExecutePaidCancelInTx(context.Background(), suite.mockDB, "o1", &now)
+			suite.ErrorIs(err, apperror.ErrInvalidStatus)
+		}
+	})
+
+	suite.Run("Rejects drifted UpdatedAt", func() {
+		suite.SetupTest()
+		drifted := now.Add(5 * time.Second)
+		suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
+			Return(&model.Order{ID: "o1", Status: model.OrderStatusPaid, UpdatedAt: drifted}, nil).Once()
+
+		_, err := suite.service.ExecutePaidCancelInTx(context.Background(), suite.mockDB, "o1", &now)
+		suite.ErrorIs(err, ErrOrderStateDrifted)
+	})
+
+	suite.Run("Allows sub-microsecond difference matching PG timestamptz precision", func() {
+		suite.SetupTest()
+		base := time.Date(2026, 11, 27, 10, 0, 0, 123456000, time.UTC)
+		expectedWithSubMicro := base.Add(700 * time.Nanosecond)
+		suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
+			Return(&model.Order{ID: "o1", UserID: "u1", Status: model.OrderStatusPaid, UpdatedAt: base}, nil).Once()
+		suite.mockReservationRepo.On("FindCommittedByOrderID", mock.Anything, "o1").
+			Return([]*model.StockReservation{}, nil).Once()
+		suite.mockReservationRepo.On("UpdateStatus", mock.Anything, []string{}, model.ReservationStatusReleased).
+			Return(nil).Once()
+		suite.mockRepo.On("UpdateOrder", mock.Anything, mock.MatchedBy(func(o *model.Order) bool {
+			return o.ID == "o1" && o.Status == model.OrderStatusCancelled
+		})).Return(nil).Once()
+
+		order, err := suite.service.ExecutePaidCancelInTx(context.Background(), suite.mockDB, "o1", &expectedWithSubMicro)
+		suite.NoError(err)
+		suite.Equal(model.OrderStatusCancelled, order.Status)
+	})
+
+	suite.Run("Rejects microsecond-level drift", func() {
+		suite.SetupTest()
+		base := time.Date(2026, 11, 27, 10, 0, 0, 123456000, time.UTC)
+		drifted := base.Add(time.Microsecond)
+		suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
+			Return(&model.Order{ID: "o1", Status: model.OrderStatusPaid, UpdatedAt: base}, nil).Once()
+
+		_, err := suite.service.ExecutePaidCancelInTx(context.Background(), suite.mockDB, "o1", &drifted)
+		suite.ErrorIs(err, ErrOrderStateDrifted)
+	})
+
+	suite.Run("RestoreStock failure aborts cancel", func() {
+		suite.SetupTest()
+		suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
+			Return(&model.Order{ID: "o1", Status: model.OrderStatusPaid, UpdatedAt: now}, nil).Once()
+		suite.mockReservationRepo.On("FindCommittedByOrderID", mock.Anything, "o1").
+			Return([]*model.StockReservation{
+				{ID: "r1", ProductID: "p1", Quantity: 2, Status: model.ReservationStatusCommitted},
+			}, nil).Once()
+		suite.mockProductRepo.On("RestoreStock", mock.Anything, "p1", 2).
+			Return(errors.New("product missing")).Once()
+
+		_, err := suite.service.ExecutePaidCancelInTx(context.Background(), suite.mockDB, "o1", &now)
+		suite.Error(err)
+	})
 }

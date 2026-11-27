@@ -11,6 +11,7 @@ type Coupon struct {
 	MaxUsage       int        `json:"max_usage"`
 	UsedCount      int        `json:"used_count"`
 	ExpiresAt      *time.Time `json:"expires_at"`
+	AssignedUserID *string    `json:"assigned_user_id,omitempty"`
 }
 
 type CreateCouponReq struct {

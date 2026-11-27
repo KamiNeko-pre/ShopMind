@@ -12,6 +12,7 @@ import (
 type ReservationRepository interface {
 	CreateMany(ctx context.Context, items []*model.StockReservation) error
 	FindActiveByOrderID(ctx context.Context, orderID string) ([]*model.StockReservation, error)
+	FindCommittedByOrderID(ctx context.Context, orderID string) ([]*model.StockReservation, error)
 	FindExpired(ctx context.Context, now time.Time, limit int) ([]*model.StockReservation, error)
 	UpdateStatus(ctx context.Context, ids []string, status model.ReservationStatus) error
 }
@@ -32,9 +33,17 @@ func (r *reservationRepo) CreateMany(ctx context.Context, items []*model.StockRe
 }
 
 func (r *reservationRepo) FindActiveByOrderID(ctx context.Context, orderID string) ([]*model.StockReservation, error) {
+	return r.findByOrderIDAndStatus(ctx, orderID, model.ReservationStatusActive)
+}
+
+func (r *reservationRepo) FindCommittedByOrderID(ctx context.Context, orderID string) ([]*model.StockReservation, error) {
+	return r.findByOrderIDAndStatus(ctx, orderID, model.ReservationStatusCommitted)
+}
+
+func (r *reservationRepo) findByOrderIDAndStatus(ctx context.Context, orderID string, status model.ReservationStatus) ([]*model.StockReservation, error) {
 	var rows []*model.StockReservation
 	err := r.db.GetDB().WithContext(ctx).
-		Where("order_id = ? AND status = ?", orderID, model.ReservationStatusActive).
+		Where("order_id = ? AND status = ?", orderID, status).
 		Find(&rows).Error
 	if err != nil {
 		return nil, err

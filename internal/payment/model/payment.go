@@ -16,6 +16,7 @@ const (
 	PaymentStatusSucceeded      PaymentStatus = "succeeded"
 	PaymentStatusFailed         PaymentStatus = "failed"
 	PaymentStatusCanceled       PaymentStatus = "canceled"
+	PaymentStatusRefundPending  PaymentStatus = "refund_pending"
 )
 
 // Payment is the local record of a charge attempt against an external provider. Each Order
@@ -50,4 +51,42 @@ type ProviderEvent struct {
 	CreatedAt time.Time `json:"created_at"`
 	Provider  string    `json:"provider" gorm:"primaryKey;size:32"`
 	EventID   string    `json:"event_id" gorm:"primaryKey;size:128"`
+}
+
+type RefundStatus string
+
+const (
+	RefundStatusPending   RefundStatus = "pending"
+	RefundStatusSucceeded RefundStatus = "succeeded"
+	RefundStatusFailed    RefundStatus = "failed"
+)
+
+// PaymentRefund records an atomic refund ledger entry linked to an approval proposal.
+type PaymentRefund struct {
+	ID               string       `json:"id" gorm:"primary_key"`
+	CreatedAt        time.Time    `json:"created_at"`
+	UpdatedAt        time.Time    `json:"updated_at"`
+	OrderID          string       `json:"order_id" gorm:"index;not null"`
+	PaymentID        string       `json:"payment_id" gorm:"not null"`
+	ProposalID       string       `json:"proposal_id" gorm:"uniqueIndex;not null"`
+	Amount           int64        `json:"amount" gorm:"not null"`
+	Currency         string       `json:"currency" gorm:"not null"`
+	Status           RefundStatus `json:"status" gorm:"not null"`
+	ProviderRefundID *string      `json:"provider_refund_id,omitempty"`
+	Reason           *string      `json:"reason,omitempty"`
+	IdempotencyKey   string       `json:"idempotency_key" gorm:"uniqueIndex;not null"`
+}
+
+func (PaymentRefund) TableName() string {
+	return "payment_refunds"
+}
+
+func (r *PaymentRefund) BeforeCreate(tx *gorm.DB) error {
+	if r.ID == "" {
+		r.ID = uuid.New().String()
+	}
+	if r.Status == "" {
+		r.Status = RefundStatusPending
+	}
+	return nil
 }

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
 
@@ -24,6 +25,8 @@ type ProductRepository interface {
 	// ReleaseReservation atomically decrements reserved_quantity by qty, returning units to
 	// available stock without touching the on-hand total.
 	ReleaseReservation(ctx context.Context, id string, qty int) error
+	// RestoreStock atomically adds qty back to stock_quantity (used when cancelling paid orders).
+	RestoreStock(ctx context.Context, id string, qty int) error
 }
 
 type productRepo struct {
@@ -107,6 +110,22 @@ func (r *productRepo) ReleaseReservation(ctx context.Context, id string, qty int
 	}
 	if result.RowsAffected == 0 {
 		return ErrReservationAlreadyReleased
+	}
+	return nil
+}
+
+func (r *productRepo) RestoreStock(ctx context.Context, id string, qty int) error {
+	if qty <= 0 {
+		return fmt.Errorf("restore stock: qty must be positive, got %d", qty)
+	}
+	result := r.db.GetDB().WithContext(ctx).Model(&model.Product{}).
+		Where("id = ?", id).
+		UpdateColumn("stock_quantity", gorm.Expr("stock_quantity + ?", qty))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("restore stock %s: %w", id, gorm.ErrRecordNotFound)
 	}
 	return nil
 }

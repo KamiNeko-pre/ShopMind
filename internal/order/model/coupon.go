@@ -23,12 +23,16 @@ type Coupon struct {
 	DiscountType   DiscountType `json:"discount_type"`
 	DiscountValue  float64      `json:"discount_value"`
 	MinOrderAmount float64      `json:"min_order_amount" gorm:"default:0"`
-	MaxUsage       int          `json:"max_usage" gorm:"default:0"`
-	UsedCount      int          `json:"used_count" gorm:"default:0"`
-	ExpiresAt      *time.Time   `json:"expires_at"`
+	MaxUsage         int          `json:"max_usage" gorm:"default:0"`
+	UsedCount        int          `json:"used_count" gorm:"default:0"`
+	ExpiresAt        *time.Time   `json:"expires_at"`
+	AssignedUserID   *string      `json:"assigned_user_id,omitempty"`
+	SourceProposalID *string      `json:"source_proposal_id,omitempty"`
 }
 
 func (c *Coupon) BeforeCreate(tx *gorm.DB) error {
-	c.ID = uuid.New().String()
+	if c.ID == "" {
+		c.ID = uuid.New().String()
+	}
 	return nil
 }

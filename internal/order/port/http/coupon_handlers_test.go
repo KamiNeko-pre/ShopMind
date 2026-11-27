@@ -17,6 +17,7 @@ import (
 	"goshop/internal/order/domain"
 	"goshop/internal/order/model"
 	svcMocks "goshop/internal/order/service/mocks"
+	"goshop/pkg/apperror"
 	"goshop/pkg/config"
 	"goshop/pkg/response"
 	"goshop/pkg/utils"
@@ -244,4 +245,95 @@ func (suite *CouponHandlerTestSuite) TestUpdateOrderStatus() {
 			suite.Equal(tc.expected, writer.Code)
 		})
 	}
+}
+
+func (suite *CouponHandlerTestSuite) TestGetCouponByCode_TargetedOwnership() {
+	owner := "u1"
+	targetedCoupon := &model.Coupon{
+		ID:             "c2",
+		Code:           "CMP-12345678",
+		DiscountType:   model.DiscountTypeFixed,
+		DiscountValue:  20,
+		AssignedUserID: &owner,
+	}
+
+	suite.Run("Owner allowed", func() {
+		suite.SetupTest()
+		ctx, writer := suite.prepareContext("GET", "/api/v1/coupons/CMP-12345678", nil)
+		ctx.Params = gin.Params{{Key: "code", Value: "CMP-12345678"}}
+		ctx.Set("userId", "u1")
+		ctx.Set("role", "customer")
+		suite.mockCouponService.On("GetByCode", mock.Anything, "CMP-12345678").Return(targetedCoupon, nil).Once()
+
+		suite.couponHandler.GetCouponByCode(ctx)
+		suite.Equal(http.StatusOK, writer.Code)
+	})
+
+	suite.Run("Admin allowed", func() {
+		suite.SetupTest()
+		ctx, writer := suite.prepareContext("GET", "/api/v1/coupons/CMP-12345678", nil)
+		ctx.Params = gin.Params{{Key: "code", Value: "CMP-12345678"}}
+		ctx.Set("userId", "admin-1")
+		ctx.Set("role", "admin")
+		suite.mockCouponService.On("GetByCode", mock.Anything, "CMP-12345678").Return(targetedCoupon, nil).Once()
+
+		suite.couponHandler.GetCouponByCode(ctx)
+		suite.Equal(http.StatusOK, writer.Code)
+	})
+
+	suite.Run("Non-owner customer forbidden", func() {
+		suite.SetupTest()
+		ctx, writer := suite.prepareContext("GET", "/api/v1/coupons/CMP-12345678", nil)
+		ctx.Params = gin.Params{{Key: "code", Value: "CMP-12345678"}}
+		ctx.Set("userId", "u2")
+		ctx.Set("role", "customer")
+		suite.mockCouponService.On("GetByCode", mock.Anything, "CMP-12345678").Return(targetedCoupon, nil).Once()
+
+		suite.couponHandler.GetCouponByCode(ctx)
+		suite.Equal(apperror.ErrForbidden.HTTPStatus, writer.Code)
+	})
+}
+
+func (suite *CouponHandlerTestSuite) TestListActiveCoupons() {
+	suite.Run("Unauthorized without userId", func() {
+		suite.SetupTest()
+		ctx, writer := suite.prepareContext("GET", "/api/v1/coupons/active", nil)
+
+		suite.couponHandler.ListActiveCoupons(ctx)
+		suite.Equal(http.StatusUnauthorized, writer.Code)
+	})
+
+	suite.Run("Success", func() {
+		suite.SetupTest()
+		owner := "u1"
+		ctx, writer := suite.prepareContext("GET", "/api/v1/coupons/active", nil)
+		ctx.Set("userId", owner)
+		suite.mockCouponService.On("ListActiveForUser", mock.Anything, owner).Return([]*model.Coupon{
+			{ID: "c1", Code: "PUBLIC10", DiscountType: model.DiscountTypeFixed, DiscountValue: 10},
+			{ID: "c2", Code: "CMP-12345678", DiscountType: model.DiscountTypeFixed, DiscountValue: 15, AssignedUserID: &owner},
+		}, nil).Once()
+
+		suite.couponHandler.ListActiveCoupons(ctx)
+		suite.Equal(http.StatusOK, writer.Code)
+
+		var res response.Response
+		var coupons []domain.Coupon
+		_ = json.Unmarshal(writer.Body.Bytes(), &res)
+		_ = utils.Copy(&coupons, &res.Result)
+		suite.Len(coupons, 2)
+		suite.Equal("PUBLIC10", coupons[0].Code)
+		suite.Nil(coupons[0].AssignedUserID)
+		suite.Require().NotNil(coupons[1].AssignedUserID)
+		suite.Equal(owner, *coupons[1].AssignedUserID)
+	})
+
+	suite.Run("Service error", func() {
+		suite.SetupTest()
+		ctx, writer := suite.prepareContext("GET", "/api/v1/coupons/active", nil)
+		ctx.Set("userId", "u1")
+		suite.mockCouponService.On("ListActiveForUser", mock.Anything, "u1").Return(nil, errors.New("db error")).Once()
+
+		suite.couponHandler.ListActiveCoupons(ctx)
+		suite.Equal(http.StatusInternalServerError, writer.Code)
+	})
 }

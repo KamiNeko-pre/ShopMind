@@ -12,19 +12,24 @@ import (
 func TestCouponFromModel(t *testing.T) {
 	assert.Nil(t, CouponFromModel(nil))
 	exp := time.Now()
+	uid := "user-123"
+	pid := "prop-123"
 	c := CouponFromModel(&model.Coupon{
-		ID:             "c1",
-		Code:           "X",
-		DiscountType:   model.DiscountTypeFixed,
-		DiscountValue:  10,
-		MinOrderAmount: 5,
-		MaxUsage:       2,
-		UsedCount:      1,
-		ExpiresAt:      &exp,
+		ID:               "c1",
+		Code:             "X",
+		DiscountType:     model.DiscountTypeFixed,
+		DiscountValue:    10,
+		MinOrderAmount:   5,
+		MaxUsage:         2,
+		UsedCount:        1,
+		ExpiresAt:        &exp,
+		AssignedUserID:   &uid,
+		SourceProposalID: &pid,
 	})
 	assert.Equal(t, "c1", c.ID)
 	assert.Equal(t, "fixed", c.DiscountType)
 	assert.Equal(t, &exp, c.ExpiresAt)
+	assert.Equal(t, &uid, c.AssignedUserID)
 }
 
 func TestOrderFromModel(t *testing.T) {

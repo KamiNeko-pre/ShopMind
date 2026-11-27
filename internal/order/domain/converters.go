@@ -18,6 +18,7 @@ func CouponFromModel(m *model.Coupon) *Coupon {
 		MaxUsage:       m.MaxUsage,
 		UsedCount:      m.UsedCount,
 		ExpiresAt:      m.ExpiresAt,
+		AssignedUserID: m.AssignedUserID,
 	}
 }
 

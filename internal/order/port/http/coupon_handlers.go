@@ -63,6 +63,43 @@ func (h *CouponHandler) GetCouponByCode(c *gin.Context) {
 		apperror.Wrap(apperror.ErrNotFound, err).HTTPError(c)
 		return
 	}
+	if coupon.AssignedUserID != nil && *coupon.AssignedUserID != "" {
+		userID := c.GetString("userId")
+		role := c.GetString("role")
+		if role != "admin" && userID != *coupon.AssignedUserID {
+			apperror.ErrForbidden.HTTPError(c)
+			return
+		}
+	}
 
 	response.JSON(c, http.StatusOK, domain.CouponFromModel(coupon))
+}
+
+// ListActiveCoupons godoc
+//
+//	@Summary	list active coupons for current user
+//	@Tags		coupons
+//	@Produce	json
+//	@Security	ApiKeyAuth
+//	@Success	200	{array}	domain.Coupon
+//	@Router		/api/v1/coupons/active [get]
+func (h *CouponHandler) ListActiveCoupons(c *gin.Context) {
+	userID := c.GetString("userId")
+	if userID == "" {
+		apperror.ErrUnauthorized.HTTPError(c)
+		return
+	}
+
+	coupons, err := h.service.ListActiveForUser(c, userID)
+	if err != nil {
+		logger.Error("Failed to list active coupons: ", err)
+		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	out := make([]*domain.Coupon, len(coupons))
+	for i, coupon := range coupons {
+		out[i] = domain.CouponFromModel(coupon)
+	}
+	response.JSON(c, http.StatusOK, out)
 }
