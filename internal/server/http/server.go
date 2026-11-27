@@ -14,6 +14,7 @@ import (
 	ginSwagger "github.com/swaggo/gin-swagger"
 
 	_ "goshop/docs"
+	agentHttp "goshop/internal/agent/port/http"
 	notificationHttp "goshop/internal/notification/port/http"
 	orderHttp "goshop/internal/order/port/http"
 	paymentHttp "goshop/internal/payment/port/http"
@@ -26,6 +27,10 @@ import (
 	"goshop/pkg/response"
 )
 
+// AgentDeps allows integration tests and evaluation harnesses to override
+// LLM, embedding, GoRelay, or agent configuration dependencies before MapRoutes.
+type AgentDeps = agentHttp.RouteOptions
+
 type Server struct {
 	engine    *gin.Engine
 	httpSvr   *http.Server
@@ -33,6 +38,7 @@ type Server struct {
 	validator validation.Validation
 	db        dbs.Database
 	cache     redis.Redis
+	agentDeps AgentDeps
 }
 
 func NewServer(validator validation.Validation, db dbs.Database, cache redis.Redis) *Server {
@@ -43,6 +49,17 @@ func NewServer(validator validation.Validation, db dbs.Database, cache redis.Red
 		db:        db,
 		cache:     cache,
 	}
+}
+
+// WithAgentDeps attaches optional Agent dependency overrides and returns the Server for chaining.
+func (s *Server) WithAgentDeps(deps AgentDeps) *Server {
+	s.agentDeps = deps
+	return s
+}
+
+// SetAgentOptions configures optional Agent dependency overrides before MapRoutes.
+func (s *Server) SetAgentOptions(deps AgentDeps) {
+	s.agentDeps = deps
 }
 
 func (s *Server) Run() error {
@@ -93,5 +110,14 @@ func (s *Server) MapRoutes() error {
 	orderHttp.Routes(v1, s.db, s.validator)
 	paymentHttp.Routes(v1, s.db, s.validator)
 	notificationHttp.Routes(v1, s.db)
+
+	agentDeps := s.agentDeps
+	if agentDeps.Config == nil {
+		resolved := config.WithAgentDefaults(s.cfg)
+		agentDeps.Config = &resolved
+	}
+	if err := agentHttp.Routes(v1, s.db, s.validator, agentDeps); err != nil {
+		return err
+	}
 	return nil
 }
