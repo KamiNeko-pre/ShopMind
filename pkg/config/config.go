@@ -77,6 +77,39 @@ type Schema struct {
 	// expose a /auth/callback route that reads access_token + refresh_token
 	// from the query string.
 	FrontendBaseURL string `env:"frontend_base_url" envDefault:"http://localhost:5173"`
+
+	// LLM & Embedding
+	LLMPrimaryBaseURL        string `env:"llm_primary_base_url"`
+	LLMPrimaryAPIKey         string `env:"llm_primary_api_key"`
+	LLMPrimaryModel          string `env:"llm_primary_model" envDefault:"gpt-4o-mini"`
+	LLMFallbackBaseURL       string `env:"llm_fallback_base_url"`
+	LLMFallbackAPIKey        string `env:"llm_fallback_api_key"`
+	LLMFallbackModel         string `env:"llm_fallback_model"`
+	LLMRequestTimeoutSec     int    `env:"llm_request_timeout_sec" envDefault:"45"`
+	LLMMaxRetriesPerProvider int    `env:"llm_max_retries_per_provider" envDefault:"1"`
+	EmbeddingBaseURL         string `env:"embedding_base_url"`
+	EmbeddingAPIKey          string `env:"embedding_api_key"`
+	EmbeddingModel           string `env:"embedding_model" envDefault:"text-embedding-3-small"`
+
+	// Agent loop & proposal bounds
+	AgentMaxSteps           int `env:"agent_max_steps" envDefault:"8"`
+	AgentRepeatToolLimit    int `env:"agent_repeat_tool_limit" envDefault:"2"`
+	AgentMaxSchemaRetries   int `env:"agent_max_schema_retries" envDefault:"2"`
+	AgentProposalTTLMinutes int `env:"agent_proposal_ttl_minutes" envDefault:"15"`
+	AgentMaxBundleLines     int `env:"agent_max_bundle_lines" envDefault:"5"`
+
+	// RAG retrieval parameters
+	RAGVectorTopK   int `env:"rag_vector_top_k" envDefault:"20"`
+	RAGFTSTopK      int `env:"rag_fts_top_k" envDefault:"20"`
+	RAGFinalTopK    int `env:"rag_final_top_k" envDefault:"6"`
+	RAGRRFK         int `env:"rag_rrf_k" envDefault:"60"`
+	RAGHNSWEfSearch int `env:"rag_hnsw_ef_search" envDefault:"64"`
+
+	// GoRelay MCP & offline snapshot fallback
+	GoRelayMCPEndpoint string `env:"gorelay_mcp_endpoint"`
+	GoRelayBearerToken string `env:"gorelay_bearer_token"`
+	GoRelayTimeoutMS   int    `env:"gorelay_timeout_ms" envDefault:"8000"`
+	GoRelaySnapshotDir string `env:"gorelay_snapshot_dir" envDefault:"scripts/eval/snapshots"`
 }
 
 var (
@@ -106,4 +139,69 @@ func LoadConfig() *Schema {
 
 func GetConfig() *Schema {
 	return &cfg
+}
+
+// WithAgentDefaults returns a copy of cfg (or a zero Schema when cfg is nil)
+// with all LLM, Agent, RAG, and GoRelay fields populated with safe Table 2.5
+// defaults whenever numeric fields are <= 0 or string defaults are empty.
+// LLMMaxRetriesPerProvider == -1 is preserved to allow explicitly disabling retries.
+func WithAgentDefaults(cfg *Schema) Schema {
+	var out Schema
+	if cfg != nil {
+		out = *cfg
+	}
+
+	if out.LLMPrimaryModel == "" {
+		out.LLMPrimaryModel = "gpt-4o-mini"
+	}
+	if out.LLMRequestTimeoutSec <= 0 {
+		out.LLMRequestTimeoutSec = 45
+	}
+	if out.LLMMaxRetriesPerProvider == 0 || out.LLMMaxRetriesPerProvider < -1 {
+		out.LLMMaxRetriesPerProvider = 1
+	}
+	if out.EmbeddingModel == "" {
+		out.EmbeddingModel = "text-embedding-3-small"
+	}
+
+	if out.AgentMaxSteps <= 0 {
+		out.AgentMaxSteps = 8
+	}
+	if out.AgentRepeatToolLimit <= 0 {
+		out.AgentRepeatToolLimit = 2
+	}
+	if out.AgentMaxSchemaRetries <= 0 {
+		out.AgentMaxSchemaRetries = 2
+	}
+	if out.AgentProposalTTLMinutes <= 0 {
+		out.AgentProposalTTLMinutes = 15
+	}
+	if out.AgentMaxBundleLines <= 0 {
+		out.AgentMaxBundleLines = 5
+	}
+
+	if out.RAGVectorTopK <= 0 {
+		out.RAGVectorTopK = 20
+	}
+	if out.RAGFTSTopK <= 0 {
+		out.RAGFTSTopK = 20
+	}
+	if out.RAGFinalTopK <= 0 {
+		out.RAGFinalTopK = 6
+	}
+	if out.RAGRRFK <= 0 {
+		out.RAGRRFK = 60
+	}
+	if out.RAGHNSWEfSearch <= 0 {
+		out.RAGHNSWEfSearch = 64
+	}
+
+	if out.GoRelayTimeoutMS <= 0 {
+		out.GoRelayTimeoutMS = 8000
+	}
+	if out.GoRelaySnapshotDir == "" {
+		out.GoRelaySnapshotDir = "scripts/eval/snapshots"
+	}
+
+	return out
 }
