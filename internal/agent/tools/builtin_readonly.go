@@ -86,16 +86,19 @@ const pgCatalogSelectCols = `
 		       COALESCE((SELECT string_agg(r.comment, ' ' ORDER BY r.id ASC) FROM reviews r WHERE r.product_id = p.id AND r.deleted_at IS NULL), '') AS review_summary
 		FROM products p`
 
-// ListProductsByCategory returns all non-deleted products in categoryID ordered deterministically.
+// ListProductsByCategory returns all non-deleted products matching categoryID, category slug, or category name ordered deterministically.
 func (r *PGCatalogReader) ListProductsByCategory(ctx context.Context, categoryID string) ([]solver.CatalogProduct, error) {
 	if r == nil || r.db == nil || r.db.GetDB() == nil {
 		return nil, errors.New("catalog reader: database is nil")
 	}
+	trimmed := strings.TrimSpace(categoryID)
 	var rows []pgCatalogRow
 	if err := r.db.GetDB().WithContext(ctx).Raw(pgCatalogSelectCols+`
-		WHERE p.deleted_at IS NULL AND p.category_id = ?
+		LEFT JOIN categories c ON c.id = p.category_id AND c.deleted_at IS NULL
+		WHERE p.deleted_at IS NULL
+		  AND (p.category_id = ? OR LOWER(COALESCE(c.slug, '')) = LOWER(?) OR LOWER(COALESCE(c.name, '')) = LOWER(?))
 		ORDER BY p.id ASC
-	`, categoryID).Scan(&rows).Error; err != nil {
+	`, trimmed, trimmed, trimmed).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]solver.CatalogProduct, 0, len(rows))
@@ -105,16 +108,17 @@ func (r *PGCatalogReader) ListProductsByCategory(ctx context.Context, categoryID
 	return out, nil
 }
 
-// GetProductByID returns a single non-deleted product by ID, or apperror.ErrNotFound if absent.
+// GetProductByID returns a single non-deleted product by ID or SKU code, or apperror.ErrNotFound if absent.
 func (r *PGCatalogReader) GetProductByID(ctx context.Context, productID string) (*solver.CatalogProduct, error) {
 	if r == nil || r.db == nil || r.db.GetDB() == nil {
 		return nil, errors.New("catalog reader: database is nil")
 	}
+	trimmed := strings.TrimSpace(productID)
 	var rows []pgCatalogRow
 	if err := r.db.GetDB().WithContext(ctx).Raw(pgCatalogSelectCols+`
-		WHERE p.deleted_at IS NULL AND p.id = ?
+		WHERE p.deleted_at IS NULL AND (p.id = ? OR LOWER(p.code) = LOWER(?))
 		LIMIT 1
-	`, productID).Scan(&rows).Error; err != nil {
+	`, trimmed, trimmed).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
@@ -236,7 +240,7 @@ func NewComputeOptimalBundleTool(s BundleSolver) *ComputeOptimalBundleTool {
 
 func (t *ComputeOptimalBundleTool) Name() string { return ToolComputeOptimalBundleAndCoupon }
 func (t *ComputeOptimalBundleTool) Description() string {
-	return "Deterministically compute the optimal in-stock product bundle and best applicable coupon across full categories within budget, min_rating, and avoid_keywords (review/catalog) constraints. Pass category_id directly for each slot—do NOT pre-filter categories via RAG into candidate_product_ids unless the user explicitly requires a specific product_id (e.g. prod-036). Pass returned lines, coupon_code, budget, min_rating, and avoid_keywords verbatim to propose_place_order."
+	return "Deterministically compute the optimal in-stock product bundle and best applicable coupon across full categories within budget, min_rating, and avoid_keywords (review/catalog) constraints. Pass category_id (category ID, slug such as electronics/clothing/home-kitchen/sports-outdoors/books/beauty-health, or category name) directly for each slot—do NOT pre-filter categories via RAG into candidate_product_ids unless the user explicitly requires a specific product. Pass returned lines, coupon_code, budget, min_rating, and avoid_keywords verbatim to propose_place_order."
 }
 func (t *ComputeOptimalBundleTool) AllowedRoles() []string { return []string{RoleCustomer} }
 func (t *ComputeOptimalBundleTool) IsReadOnly() bool       { return true }
@@ -373,7 +377,7 @@ func NewGetOrderDetailTool(orders OrderReader) *GetOrderDetailTool {
 
 func (t *GetOrderDetailTool) Name() string { return ToolGetOrderDetail }
 func (t *GetOrderDetailTool) Description() string {
-	return "Retrieve detailed line items, totals, coupon usage, and current status of an order owned by the authenticated customer."
+	return "Retrieve detailed line items, totals, coupon usage, and current status of an order owned by the authenticated customer. Accepts either an internal order ID or a customer-facing order code."
 }
 func (t *GetOrderDetailTool) AllowedRoles() []string { return []string{RoleCustomer} }
 func (t *GetOrderDetailTool) IsReadOnly() bool       { return true }

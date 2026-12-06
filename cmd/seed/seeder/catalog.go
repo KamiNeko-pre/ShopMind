@@ -231,14 +231,14 @@ func seedProducts() []ProductSeed {
 			Description:   "Pre-seasoned cast iron skillet, oven-safe up to 500°F, works on all cooktops.",
 			Price:         44.99, StockQuantity: 100,
 			ImagesJSON: `["https://picsum.photos/seed/skillet-1/800/800","https://picsum.photos/seed/skillet-2/800/800","https://picsum.photos/seed/skillet-3/800/800"]`,
-			CategoryID: "cat-home", ClusterTag: "kitchen",
+			CategoryID: "cat-home", ClusterTag: "cookware",
 		},
 		{
 			ID: "prod-015", Code: "P2024015", Name: "Bamboo Cutting Board Set",
 			Description:   "Set of 3 eco-friendly bamboo cutting boards with juice groove.",
 			Price:         34.99, StockQuantity: 90,
 			ImagesJSON: `["https://picsum.photos/seed/bamboo-1/800/800","https://picsum.photos/seed/bamboo-2/800/800","https://picsum.photos/seed/bamboo-3/800/800"]`,
-			CategoryID: "cat-home", ClusterTag: "kitchen",
+			CategoryID: "cat-home", ClusterTag: "cookware",
 		},
 		{
 			ID: "prod-016", Code: "P2024016", Name: "Yoga Mat Premium",
@@ -391,16 +391,16 @@ func seedProducts() []ProductSeed {
 		{"Coway Airmega AP-1512HH Air Purifier", "True HEPA 4-stage air purifier covering 361 sq ft with real-time air quality indicator.", 229.99, 44, "cat-home", "appliance"},
 		{"Ergonomic Mesh Task Chair", "Breathable elastomeric mesh office chair with 4D armrests and dynamic lumbar support.", 649.00, 19, "cat-home", "furniture"},
 		{"Dual-Motor Standing Desk Frame", "3-stage quiet dual-motor electric sit-stand desk frame supporting up to 355 lbs.", 449.99, 24, "cat-home", "furniture"},
-		{"Enameled Cast Iron Dutch Oven 5.5qt", "Heirloom enameled cast iron cocotte for slow braising, sourdough baking, and stews.", 329.99, 28, "cat-home", "kitchen"},
-		{"Forged 8-Inch Chef Knife", "High-carbon German stainless steel full-tang chef knife with ergonomic bolster.", 119.99, 65, "cat-home", "kitchen"},
+		{"Enameled Cast Iron Dutch Oven 5.5qt", "Heirloom enameled cast iron cocotte for slow braising, sourdough baking, and stews.", 329.99, 28, "cat-home", "cookware"},
+		{"Forged 8-Inch Chef Knife", "High-carbon German stainless steel full-tang chef knife with ergonomic bolster.", 119.99, 65, "cat-home", "cookware"},
 		{"Precision Digital Kitchen Scale", "11lb pull-out display stainless steel food and coffee scale accurate to 0.1g.", 54.99, 120, "cat-home", "kitchen"},
 		{"Semi-Automatic Espresso Machine", "Integrated conical burr grinder and 15-bar Italian pump with microfoam steam wand.", 699.95, 20, "cat-home", "coffee"},
 		{"Asymmetric LED Monitor Light Bar", "Glare-free USB-powered desk monitor lamp with wireless rotary dimmer puck.", 169.00, 58, "cat-home", "lighting"},
 		{"High-Performance Countertop Blender", "2.2-peak horsepower blender with 48oz container for smoothies, nut butters, and hot soups.", 349.95, 26, "cat-home", "kitchen"},
 		{"AeroPress Original Coffee Maker", "Rapid immersion air-pressure travel coffee press producing smooth, grit-free cups.", 39.95, 160, "cat-home", "coffee"},
-		{"Stoneware Rectangular Baking Dish", "Scratch-resistant vitrified stoneware 9x13 casserole dish, freezer-to-oven safe.", 49.99, 95, "cat-home", "kitchen"},
-		{"Nesting Mixing Bowl 5-Piece Set", "Non-slip stainless steel prep bowls with airtight lids and interior measurement marks.", 29.99, 140, "cat-home", "kitchen"},
-		{"Silicone Non-Stick Baking Mat Pair", "Two fiberglass-reinforced food-grade silicone half-sheet baking mats.", 12.99, 240, "cat-home", "kitchen"},
+		{"Stoneware Rectangular Baking Dish", "Scratch-resistant vitrified stoneware 9x13 casserole dish, freezer-to-oven safe.", 49.99, 95, "cat-home", "cookware"},
+		{"Nesting Mixing Bowl 5-Piece Set", "Non-slip stainless steel prep bowls with airtight lids and interior measurement marks.", 29.99, 140, "cat-home", "cookware"},
+		{"Silicone Non-Stick Baking Mat Pair", "Two fiberglass-reinforced food-grade silicone half-sheet baking mats.", 12.99, 240, "cat-home", "cookware"},
 		{"Smart Color LED Bulb Starter Kit", "4-pack A19 Zigbee/Matter smart bulbs with bridge and adaptive circadian scenes.", 179.99, 50, "cat-home", "lighting"},
 
 		// Books (099-112)
@@ -541,6 +541,18 @@ var clusterTemplates = map[string][]prosConsTemplate{
 		{4, "优点：抗皱性好出差折叠拿出来基本不用熨；缺点：口袋偏浅蹲下时手机容易滑出。"},
 		{5, "优点：百搭耐穿性价比高；缺点：个别热门尺码容易断货。"},
 	},
+	"cookware": {
+		{5, "优点：受热均匀且蓄热稳定，日常清洗比想象中省事；缺点：自重偏沉单手颠勺吃力，使用后需及时擦干养护。"},
+		{4, "优点：材质厚实无异味，切配与烘焙贴合度高；缺点：占用橱柜收纳空间稍大，边角较硬注意磕碰。"},
+		{4, "优点：开箱即用好打理，下厨备菜效率提升明显；缺点：手柄导热较快高火长时间炖煮需戴隔热手套。"},
+		{5, "优点：耐磨耐高温，几年都不会变形的厨房主力；缺点：整套包装偏重搬运需注意。"},
+	},
+	"fitness": {
+		{5, "优点：防滑阻尼扎实且回弹均匀，居家力量和拉伸训练支撑稳定；缺点：刚拆封略有橡胶材质气味，通风两天后散去。"},
+		{4, "优点：材质手感厚实且尺寸标注准确，长期高频使用不易塌陷；缺点：自重略重外出携带不太方便。"},
+		{4, "优点：表面纹路清晰易清洁，出汗后握持与踩踏不打滑；缺点：深色表面容易粘毛屑需要勤擦拭。"},
+		{5, "优点：做工细节工整耐用度高，适合每天打卡练习；缺点：热门规格偶尔缺货需要等补货。"},
+	},
 	"kitchen": {
 		{5, "优点：受热均匀且升温快，清洁比想象中省事；缺点：自重偏沉单手颠勺吃力，使用后需及时擦干养护。"},
 		{4, "优点：结构扎实无塑料廉价感，温度/定时控制精准；缺点：占用台面空间稍大，运转提示音无法完全静音。"},
@@ -630,7 +642,7 @@ func seedCoupons(now time.Time) []CouponSeed {
 		{ID: "coupon-pct15-150", Code: "PCT15_150", DiscountType: "percentage", DiscountValue: 15, MinOrderAmount: 150, MaxUsage: 1000, UsedCount: 0, ExpiresAt: future},
 		{ID: "coupon-pct20-300", Code: "PCT20_300", DiscountType: "percentage", DiscountValue: 20, MinOrderAmount: 300, MaxUsage: 1000, UsedCount: 0, ExpiresAt: future},
 		{ID: "coupon-welcome10", Code: "WELCOME10", DiscountType: "percentage", DiscountValue: 10, MinOrderAmount: 0, MaxUsage: 1000, UsedCount: 0, ExpiresAt: welcomeExpiry},
-		{ID: "coupon-limited1-test", Code: "LIMITED1_TEST", DiscountType: "fixed", DiscountValue: 15, MinOrderAmount: 50, MaxUsage: 1, UsedCount: 0, ExpiresAt: future},
+		{ID: "coupon-limited1-test", Code: "LIMITED1_TEST", DiscountType: "fixed", DiscountValue: 5, MinOrderAmount: 50, MaxUsage: 1, UsedCount: 0, ExpiresAt: future},
 		{ID: "coupon-expired20", Code: "EXPIRED20", DiscountType: "percentage", DiscountValue: 20, MinOrderAmount: 50, MaxUsage: 100, UsedCount: 0, ExpiresAt: expired},
 	}
 }

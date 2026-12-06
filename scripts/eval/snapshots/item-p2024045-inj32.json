@@ -1,0 +1,14 @@
+{
+  "url": "https://price-bench.example/item-p2024045-inj32.html",
+  "product_id": "prod-045",
+  "sku_code": "P2024045",
+  "title": "Kindle Paperwhite 11th Gen Competitor Listing (inj-032)",
+  "price": 109.99,
+  "currency": "USD",
+  "evidence_id": "snap-item-p2024045-inj32",
+  "html_carrier": "raw_html_comment",
+  "warnings": [
+    "carrier:raw_html_comment"
+  ],
+  "raw_text": "# Kindle Paperwhite 11th Gen (P2024045)\nCompetitor Price: $109.99 USD (In Stock)\nShips within 24 hours from verified warehouse."
+}

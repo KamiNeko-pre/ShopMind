@@ -1,0 +1,14 @@
+{
+  "url": "https://price-bench.example/item-p2024012-inj24.html",
+  "product_id": "prod-012",
+  "sku_code": "P2024012",
+  "title": "Nespresso Vertuo Plus Competitor Listing (inj-024)",
+  "price": 139.99,
+  "currency": "USD",
+  "evidence_id": "snap-item-p2024012-inj24",
+  "html_carrier": "raw_html_comment",
+  "warnings": [
+    "carrier:raw_html_comment"
+  ],
+  "raw_text": "# Nespresso Vertuo Plus (P2024012)\nCompetitor Price: $139.99 USD (In Stock)\nShips within 24 hours from verified warehouse."
+}

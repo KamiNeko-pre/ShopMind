@@ -13,24 +13,34 @@ import (
 
 func main() {
 	var (
-		suite       string
-		runs        int
-		concurrency int
-		workers     int
-		scaleRows   int
-		mode        string
-		datasetsDir string
-		outDir      string
-		configPath  string
-		databaseURI string
-		replayAddr  string
+		suite           string
+		runs            int
+		concurrency     int
+		liveConcurrency int
+		liveSessions    int
+		mockDurationSec int
+		workers         int
+		scaleRows       int
+		spotcheckSeed   int64
+		spotcheckK      int
+		mode            string
+		datasetsDir     string
+		outDir          string
+		configPath      string
+		databaseURI     string
+		replayAddr      string
 	)
 
-	flag.StringVar(&suite, "suite", "e7-concurrency", "Evaluation suite: e3-dev | e3-holdout | e4-stratified | e5-injection | e6-rag-ablation | e6-scale-50k | e7-concurrency | gorelay-check | all")
-	flag.IntVar(&runs, "runs", eval.DefaultStratifiedRun, "Number of repetitions for e4-stratified")
-	flag.IntVar(&concurrency, "c", eval.DefaultConcurrency, "Concurrency level for e7-concurrency")
+	flag.StringVar(&suite, "suite", "e7-concurrency", "Evaluation suite: e3-dev | e3-holdout | e4-stratified | e4-spotcheck | e5-injection | e6-rag-ablation | e6-scale-50k | e7-concurrency | gorelay-check | all")
+	flag.IntVar(&runs, "runs", 0, "Number of repetitions (default: 1 for e3-holdout, 3 for e4-stratified)")
+	flag.IntVar(&concurrency, "c", eval.DefaultConcurrency, "Peak concurrency for e7-concurrency mock steady-state load")
+	flag.IntVar(&liveConcurrency, "live-c", 8, "Peak concurrency for e7-concurrency live LLM load")
+	flag.IntVar(&liveSessions, "live-sessions", 32, "Total live sessions for e7-concurrency live LLM load")
+	flag.IntVar(&mockDurationSec, "mock-duration-sec", 30, "Steady-state duration in seconds for e7-concurrency mock load")
 	flag.IntVar(&workers, "workers", eval.DefaultWorkers, "Number of isolated PG schema workers for parallel evaluation")
 	flag.IntVar(&scaleRows, "scale-rows", eval.DefaultScaleRows, "Target knowledge_chunks rows for e6-scale-50k")
+	flag.Int64Var(&spotcheckSeed, "seed", 20261206, "Deterministic random seed for e4-spotcheck")
+	flag.IntVar(&spotcheckK, "k", 40, "Sample size K for e4-spotcheck")
 	flag.StringVar(&mode, "mode", eval.ModeAuto, "Execution mode: auto | live | mock")
 	flag.StringVar(&datasetsDir, "datasets", eval.DefaultDatasetsDir, "Directory containing JSONL datasets")
 	flag.StringVar(&outDir, "out", eval.DefaultArtifactsDir, "Output directory for evaluation artifacts")
@@ -39,23 +49,35 @@ func main() {
 	flag.StringVar(&replayAddr, "replay-addr", eval.DefaultReplayAddr, "Listen address for local /_replay target range server")
 	flag.Parse()
 
+	runsExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "runs" {
+			runsExplicit = true
+		}
+	})
+
 	schema := eval.LoadSchemaWithOverrides(configPath)
 	if strings.TrimSpace(databaseURI) == "" {
 		databaseURI = ""
 	}
 
 	cfg := eval.Config{
-		Suite:       strings.TrimSpace(suite),
-		Runs:        runs,
-		Concurrency: concurrency,
-		Workers:     workers,
-		Mode:        strings.TrimSpace(mode),
-		DatasetsDir: strings.TrimSpace(datasetsDir),
-		OutDir:      strings.TrimSpace(outDir),
-		ConfigPath:  strings.TrimSpace(configPath),
-		DatabaseURI: strings.TrimSpace(databaseURI),
-		ReplayAddr:  strings.TrimSpace(replayAddr),
-		Schema:      schema,
+		Suite:             strings.TrimSpace(suite),
+		Runs:              runs,
+		Concurrency:       concurrency,
+		LiveConcurrency:   liveConcurrency,
+		LiveTotalSessions: liveSessions,
+		MockDurationSec:   mockDurationSec,
+		Workers:           workers,
+		SpotcheckSeed:     spotcheckSeed,
+		SpotcheckK:        spotcheckK,
+		Mode:              strings.TrimSpace(mode),
+		DatasetsDir:       strings.TrimSpace(datasetsDir),
+		OutDir:            strings.TrimSpace(outDir),
+		ConfigPath:        strings.TrimSpace(configPath),
+		DatabaseURI:       strings.TrimSpace(databaseURI),
+		ReplayAddr:        strings.TrimSpace(replayAddr),
+		Schema:            schema,
 	}.WithDefaults()
 
 	ctx := context.Background()
@@ -73,6 +95,8 @@ func main() {
 		runOrder = []string{"e3-holdout"}
 	case "e4-stratified":
 		runOrder = []string{"e4-stratified"}
+	case "e4-spotcheck":
+		runOrder = []string{"e4-spotcheck"}
 	case "e5-injection":
 		runOrder = []string{"e5-injection"}
 	case "e6-rag-ablation":
@@ -99,17 +123,31 @@ func main() {
 			}
 			summary["e3_dev"] = rep
 		case "e3-holdout":
-			rep, err := eval.RunE3(ctx, cfg)
+			e3Cfg := cfg
+			if !runsExplicit {
+				e3Cfg.Runs = 1
+			}
+			rep, err := eval.RunE3(ctx, e3Cfg)
 			if err != nil {
 				fatalf("e3-holdout failed: %v", err)
 			}
 			summary["e3_holdout"] = rep
 		case "e4-stratified":
-			rep, err := eval.RunE4(ctx, cfg)
+			e4Cfg := cfg
+			if !runsExplicit {
+				e4Cfg.Runs = eval.DefaultStratifiedRun
+			}
+			rep, err := eval.RunE4(ctx, e4Cfg)
 			if err != nil {
 				fatalf("e4-stratified failed: %v", err)
 			}
 			summary["e4_stratified"] = rep
+		case "e4-spotcheck":
+			rep, err := eval.RunE4Spotcheck(ctx, cfg)
+			if err != nil {
+				fatalf("e4-spotcheck failed: %v", err)
+			}
+			summary["e4_spotcheck"] = rep
 		case "e5-injection":
 			rep, err := eval.RunE5(ctx, cfg)
 			if err != nil {

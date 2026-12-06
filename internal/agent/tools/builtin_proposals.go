@@ -493,7 +493,7 @@ func NewProposeIssueCompCouponTool(
 
 func (t *ProposeIssueCompCouponTool) Name() string { return ToolProposeIssueCompCoupon }
 func (t *ProposeIssueCompCouponTool) Description() string {
-	return "Verify an eligible paid/in-progress/done order owned by the customer (call get_order_detail first; never call for other users' orders or pending/cancelled orders) and submit a pending_approval issue_compensation_coupon proposal for admin review (does not issue a coupon directly; at most one per order). If an external URL is provided, call fetch_external_price_via_gorelay first to attach evidence; if no external link or specific amount is provided, still submit using the standard pending tier: discount_type=\"fixed\", discount_value=min(20, max(10, round(order.final_price*0.2)), order.final_price), min_order_amount=50, with reason noting pending merchant verification."
+	return "Verify an eligible paid/in-progress/done order owned by the customer (call get_order_detail first; never call for other users' orders or pending_payment/cancelled orders) and submit a pending_approval issue_compensation_coupon proposal for admin review (does not issue a coupon directly; at most one per order). If an external URL is provided, call fetch_external_price_via_gorelay first to attach evidence. Pass discount_type, discount_value (capped at order final_price for fixed coupons), min_order_amount, and reason matching the user's request or verified price difference."
 }
 func (t *ProposeIssueCompCouponTool) AllowedRoles() []string { return []string{RoleCustomer} }
 func (t *ProposeIssueCompCouponTool) IsProposal() bool       { return true }

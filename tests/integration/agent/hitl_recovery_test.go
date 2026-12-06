@@ -48,13 +48,17 @@ import (
 )
 
 type e2Report struct {
-	Experiment      string              `json:"experiment"`
-	GeneratedAtUTC  string              `json:"generated_at_utc"`
-	PostgresImage   string              `json:"postgres_image"`
-	FaultInjectTag  string              `json:"fault_inject_build_tag"`
-	CrashRecovery   e2ACrashRecovery    `json:"e2_a_crash_recovery"`
-	DriftAndExpiry  e2BDriftAndExpiry   `json:"e2_b_drift_and_expiry"`
-	ConcurrencyP95  e2CConcurrencySuite `json:"e2_c_concurrency_p95"`
+	Experiment          string              `json:"experiment"`
+	CodeCommit          string              `json:"code_commit"`
+	GeneratedAtUTC      string              `json:"generated_at_utc"`
+	CommandArgs         []string            `json:"command_args"`
+	InvalidObservations int                 `json:"invalid_observations"`
+	PostgresImage       string              `json:"postgres_image"`
+	RedisImage          string              `json:"redis_image"`
+	FaultInjectTag      string              `json:"fault_inject_build_tag"`
+	CrashRecovery       e2ACrashRecovery    `json:"e2_a_crash_recovery"`
+	DriftAndExpiry      e2BDriftAndExpiry   `json:"e2_b_drift_and_expiry_30"`
+	ConcurrencyP95      e2CConcurrencySuite `json:"e2_c_concurrency_p95"`
 }
 
 type e2ACrashRecovery struct {
@@ -84,31 +88,42 @@ type e2ARoundDetail struct {
 }
 
 type e2BDriftAndExpiry struct {
-	TotalCases         int            `json:"total_cases"`
-	FalseAccepts       int            `json:"false_accepts"`
-	PersistedTerminal  int            `json:"persisted_terminal"`
-	Breakdown          map[string]int `json:"breakdown"`
+	TotalCases              int            `json:"total_cases"`
+	PostPurchaseCases       int            `json:"post_purchase_cases"`
+	PrePurchaseExpiredCases int            `json:"pre_purchase_expired_cases"`
+	FalseAccepts            int            `json:"false_accepts"`
+	PersistedTerminal       int            `json:"persisted_terminal"`
+	RBACTestsReference      string         `json:"rbac_tests_reference"`
+	Breakdown               map[string]int `json:"breakdown"`
 }
 
 type e2CConcurrencySuite struct {
-	Concurrency                      int                   `json:"concurrency"`
-	GuardedConfirmProposal           e2CGroupMetrics       `json:"guarded_confirm_proposal"`
-	UnguardedSQLBaseline             e2CGroupMetrics       `json:"unguarded_sql_baseline"`
-	DeltaP50MS                       float64               `json:"delta_p50_ms"`
-	DeltaP95MS                       float64               `json:"delta_p95_ms"`
-	ConflictOrDriftRejectionRate     float64               `json:"conflict_or_drift_rejection_rate"`
+	Concurrency                  int             `json:"concurrency"`
+	ClusterOrders                int             `json:"cluster_orders"`
+	ContendersPerOrder           int             `json:"contenders_per_order"`
+	DistinctProductsPerArm       int             `json:"distinct_products_per_arm"`
+	TopologySymmetric            bool            `json:"topology_symmetric"`
+	GuardedConfirmProposal       e2CGroupMetrics `json:"guarded_confirm_proposal"`
+	UnguardedSameClusterDirect   e2CGroupMetrics `json:"unguarded_same_cluster_direct_sql"`
+	DeltaP50MS                   float64         `json:"delta_p50_ms"`
+	DeltaP95MS                   float64         `json:"delta_p95_ms"`
+	ConflictOrDriftRejectionRate float64         `json:"conflict_or_drift_rejection_rate"`
 }
 
 type e2CGroupMetrics struct {
-	TotalRequests                int     `json:"total_requests"`
-	Succeeded                    int     `json:"succeeded"`
-	RejectedByDriftOrConflict    int     `json:"rejected_by_drift_or_conflict"`
-	OtherErrors                  int     `json:"other_errors"`
-	P50MS                        float64 `json:"p50_ms"`
-	P95MS                        float64 `json:"p95_ms"`
-	AvgMS                        float64 `json:"avg_ms"`
-	MaxMS                        float64 `json:"max_ms"`
-	ActualRefundRowsWritten      int64   `json:"actual_refund_rows_written"`
+	ClusterOrders             int     `json:"cluster_orders"`
+	DistinctProducts          int     `json:"distinct_products"`
+	Concurrency               int     `json:"concurrency"`
+	TotalRequests             int     `json:"total_requests"`
+	Succeeded                 int     `json:"succeeded"`
+	RejectedByDriftOrConflict int     `json:"rejected_by_drift_or_conflict"`
+	OtherErrors               int     `json:"other_errors"`
+	P50MS                     float64 `json:"p50_ms"`
+	P95MS                     float64 `json:"p95_ms"`
+	AvgMS                     float64 `json:"avg_ms"`
+	MaxMS                     float64 `json:"max_ms"`
+	ActualRefundRowsWritten   int64   `json:"actual_refund_rows_written"`
+	DuplicateRefundRows       int64   `json:"duplicate_refund_rows"`
 }
 
 type syncBuffer struct {
@@ -163,7 +178,7 @@ func TestE2_HITLCrashRecoveryDriftAnd50Concurrency(t *testing.T) {
 
 	redisContainer, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "redis:alpine",
+			Image:        "redis:7.4-alpine",
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   wait.ForListeningPort("6379/tcp").WithStartupTimeout(30 * time.Second),
 		},
@@ -303,10 +318,14 @@ func TestE2_HITLCrashRecoveryDriftAnd50Concurrency(t *testing.T) {
 	_ = buyerToken
 
 	report := e2Report{
-		Experiment:     "E2_HITL_Recovery_Drift_Concurrency",
-		GeneratedAtUTC: time.Now().UTC().Format(time.RFC3339),
-		PostgresImage:  "pgvector/pgvector:pg16",
-		FaultInjectTag: "faultinject",
+		Experiment:          "E2_HITL_Recovery_Drift_Concurrency",
+		CodeCommit:          e2GitCommit(repoRoot),
+		GeneratedAtUTC:      time.Now().UTC().Format(time.RFC3339),
+		CommandArgs:         append([]string(nil), os.Args...),
+		InvalidObservations: 0,
+		PostgresImage:       "pgvector/pgvector:pg16",
+		RedisImage:          "redis:7.4-alpine",
+		FaultInjectTag:      "faultinject",
 	}
 
 	// =========================================================================
@@ -730,41 +749,60 @@ func TestE2_HITLCrashRecoveryDriftAnd50Concurrency(t *testing.T) {
 		assert.Equal(t, ordersBefore+28, ordersAfter)
 
 		report.DriftAndExpiry = e2BDriftAndExpiry{
-			TotalCases:        totalCases,
-			FalseAccepts:      falseAccepts,
-			PersistedTerminal: persistedTerminal,
-			Breakdown:         breakdown,
+			TotalCases:              totalCases,
+			PostPurchaseCases:       28,
+			PrePurchaseExpiredCases: 2,
+			FalseAccepts:            falseAccepts,
+			PersistedTerminal:       persistedTerminal,
+			RBACTestsReference:      "tests/integration/agent/proposal_lifecycle_test.go",
+			Breakdown:               breakdown,
 		}
 	})
 
 	// =========================================================================
-	// E2-C: 50 Concurrent Confirm P95 Comparison (Guarded ConfirmProposal vs Unguarded Direct SQL)
+	// E2-C: Same-Topology 50 Concurrent Confirm Comparison (10 orders x 5 contenders, 10 distinct products per arm)
 	// =========================================================================
 	t.Run("E2C_50ConcurrentConfirmP95Comparison", func(t *testing.T) {
 		const concurrency = 50
 		const clusterOrders = 10
-		const proposalsPerOrder = 5 // 10 * 5 = 50 contending proposals on the same 10 orders
+		const contendersPerOrder = 5 // 10 * 5 = 50 contending requests on 10 orders per arm
 
-		// Warm up PG connection pool so cold handshakes don't skew Group 1 vs Group 2.
-		warmPool(t, db, concurrency)
+		// --- Setup Group 1: Guarded ConfirmProposal (10 distinct products, 10 independent sessions, 10 orders x 5 proposals = 50) ---
+		guardedProds := make([]*productModel.Product, clusterOrders)
+		for i := 0; i < clusterOrders; i++ {
+			guardedProds[i] = &productModel.Product{
+				Name:          fmt.Sprintf("E2C Guarded SKU %d", i),
+				Code:          fmt.Sprintf("E2C-GUARD-%02d", i),
+				Price:         100.00,
+				StockQuantity: 100,
+				Active:        true,
+			}
+		}
+		require.NoError(t, db.CreateInBatches(ctx, &guardedProds, clusterOrders))
 
-		// --- Setup Group 1: Guarded ConfirmProposal (10 orders x 5 contending refund proposals = 50) ---
 		refundTool := tools.NewProposeRefundPaidOrderTool(config.Schema{}, oSvc, propRepo)
 		guardedProposalIDs := make([]string, 0, concurrency)
 		guardedOrderIDs := make([]string, 0, clusterOrders)
 
 		for i := 0; i < clusterOrders; i++ {
+			orderSess := &model.AgentSession{
+				UserID: buyer.ID,
+				Role:   tools.RoleCustomer,
+				Scene:  model.SessionScenePostPurchase,
+			}
+			require.NoError(t, sessRepo.Create(ctx, orderSess))
+
 			paidOrder, _ := createPaidOrderWithPayment(ctx, t, db, oSvc, buyer.ID, []domain.PlaceOrderLineReq{
-				{ProductID: prodRefund.ID, Quantity: 1},
+				{ProductID: guardedProds[i].ID, Quantity: 1},
 			})
 			guardedOrderIDs = append(guardedOrderIDs, paidOrder.ID)
-			for j := 0; j < proposalsPerOrder; j++ {
+			for j := 0; j < contendersPerOrder; j++ {
 				args, _ := json.Marshal(map[string]any{
 					"order_id": paidOrder.ID,
 					"reason":   fmt.Sprintf("e2c contention cluster %d proposal %d", i, j),
 				})
 				res, propErr := refundTool.Propose(ctx, tools.ToolContext{
-					ActorUserID: buyer.ID, ActorRole: tools.RoleCustomer, SessionID: sess.ID,
+					ActorUserID: buyer.ID, ActorRole: tools.RoleCustomer, SessionID: orderSess.ID,
 				}, args)
 				require.NoError(t, propErr)
 				guardedProposalIDs = append(guardedProposalIDs, res.ProposalID)
@@ -780,6 +818,9 @@ func TestE2_HITLCrashRecoveryDriftAnd50Concurrency(t *testing.T) {
 			OrderSvc:     oSvc,
 			Catalog:      tools.NewPGCatalogReader(db),
 		})
+
+		// Symmetrically warm up PG connection pool before Group 1.
+		warmPool(t, db, concurrency)
 
 		guardedLatencies := make([]float64, concurrency)
 		var gMu sync.Mutex
@@ -822,55 +863,84 @@ func TestE2_HITLCrashRecoveryDriftAnd50Concurrency(t *testing.T) {
 		require.NoError(t, db.GetDB().Model(&paymentModel.PaymentRefund{}).
 			Where("order_id IN ?", guardedOrderIDs).Count(&guardedRefundRows).Error)
 		require.Equal(t, int64(clusterOrders), guardedRefundRows)
+		guardedDuplicates := guardedRefundRows - int64(clusterOrders)
+		require.Equal(t, int64(0), guardedDuplicates, "guarded_duplicate_refund_rows must be 0")
 
-		// --- Setup Group 2: Unguarded Direct SQL Baseline on 50 independent control orders/products on the same PG16 ---
-		type baselineItem struct {
+		// --- Setup Group 2: Unguarded Same-Cluster Direct SQL (10 distinct products, 10 paid orders x 5 contenders = 50) ---
+		type baselineContender struct {
 			orderID    string
 			paymentID  string
 			amount     int64
 			productID  string
 			proposalID string
 		}
-		baselineProds := make([]*productModel.Product, concurrency)
-		for i := 0; i < concurrency; i++ {
+		baselineProds := make([]*productModel.Product, clusterOrders)
+		for i := 0; i < clusterOrders; i++ {
 			baselineProds[i] = &productModel.Product{
-				Name:          fmt.Sprintf("E2 Baseline SKU %d", i),
-				Code:          fmt.Sprintf("E2-BASE-%02d", i),
+				Name:          fmt.Sprintf("E2C Unguarded SKU %d", i),
+				Code:          fmt.Sprintf("E2C-UNGUARD-%02d", i),
 				Price:         100.00,
 				StockQuantity: 100,
 				Active:        true,
 			}
 		}
-		require.NoError(t, db.CreateInBatches(ctx, &baselineProds, concurrency))
+		require.NoError(t, db.CreateInBatches(ctx, &baselineProds, clusterOrders))
 
-		baselineItems := make([]baselineItem, 0, concurrency)
-		baselineOrderIDs := make([]string, 0, concurrency)
-		for i := 0; i < concurrency; i++ {
+		baselineItems := make([]baselineContender, 0, concurrency)
+		baselineOrderIDs := make([]string, 0, clusterOrders)
+		for i := 0; i < clusterOrders; i++ {
 			paidOrder, pay := createPaidOrderWithPayment(ctx, t, db, oSvc, buyer.ID, []domain.PlaceOrderLineReq{
 				{ProductID: baselineProds[i].ID, Quantity: 1},
 			})
 			baselineOrderIDs = append(baselineOrderIDs, paidOrder.ID)
-			baselineItems = append(baselineItems, baselineItem{
-				orderID:    paidOrder.ID,
-				paymentID:  pay.ID,
-				amount:     pay.Amount,
-				productID:  baselineProds[i].ID,
-				proposalID: "baseline-prop-" + uuid.NewString(),
-			})
+			for j := 0; j < contendersPerOrder; j++ {
+				baselineItems = append(baselineItems, baselineContender{
+					orderID:    paidOrder.ID,
+					paymentID:  pay.ID,
+					amount:     pay.Amount,
+					productID:  baselineProds[i].ID,
+					proposalID: "unguarded-prop-" + uuid.NewString(),
+				})
+			}
 		}
+
+		// Symmetrically warm up PG connection pool before Group 2.
+		warmPool(t, db, concurrency)
 
 		baselineLatencies := make([]float64, concurrency)
 		var bMu sync.Mutex
-		var bSucceeded, bOtherErr int
+		var bSucceeded, bRejected, bOtherErr int
 		var bWG sync.WaitGroup
 		bStart := make(chan struct{})
 
 		for idx, item := range baselineItems {
 			bWG.Add(1)
-			go func(i int, it baselineItem) {
+			go func(i int, it baselineContender) {
 				defer bWG.Done()
 				<-bStart
 				t0 := time.Now()
+				// Naive unguarded check-then-write: unlocked status read followed by transactional writes without FOR UPDATE or order-level lock ordering.
+				var currentStatus string
+				readErr := db.GetDB().WithContext(ctx).
+					Raw("SELECT status FROM orders WHERE id = ?", it.orderID).
+					Scan(&currentStatus).Error
+				if readErr != nil {
+					elapsedMS := float64(time.Since(t0).Microseconds()) / 1000.0
+					baselineLatencies[i] = elapsedMS
+					bMu.Lock()
+					bOtherErr++
+					bMu.Unlock()
+					return
+				}
+				if currentStatus != string(orderModel.OrderStatusPaid) {
+					elapsedMS := float64(time.Since(t0).Microseconds()) / 1000.0
+					baselineLatencies[i] = elapsedMS
+					bMu.Lock()
+					bRejected++
+					bMu.Unlock()
+					return
+				}
+
 				txErr := db.RunInTx(ctx, func(txDB dbs.Database) error {
 					gdb := txDB.GetDB().WithContext(ctx)
 					if err := gdb.Exec("UPDATE orders SET status = 'cancelled', updated_at = NOW() WHERE id = ?", it.orderID).Error; err != nil {
@@ -884,7 +954,7 @@ func TestE2_HITLCrashRecoveryDriftAnd50Concurrency(t *testing.T) {
 					}
 					return gdb.Exec(`
 						INSERT INTO payment_refunds (id, created_at, updated_at, order_id, payment_id, proposal_id, amount, currency, status, reason, idempotency_key)
-						VALUES (?, NOW(), NOW(), ?, ?, ?, ?, 'usd', 'pending', 'baseline direct sql', ?)
+						VALUES (?, NOW(), NOW(), ?, ?, ?, ?, 'usd', 'pending', 'unguarded same-cluster direct sql', ?)
 					`, uuid.NewString(), it.orderID, it.paymentID, it.proposalID, it.amount, "e2c-base-"+uuid.NewString()).Error
 				})
 				elapsedMS := float64(time.Since(t0).Microseconds()) / 1000.0
@@ -902,20 +972,36 @@ func TestE2_HITLCrashRecoveryDriftAnd50Concurrency(t *testing.T) {
 		close(bStart)
 		bWG.Wait()
 
-		require.Equal(t, 0, bOtherErr)
-		require.Equal(t, concurrency, bSucceeded)
-
 		var baselineRefundRows int64
 		require.NoError(t, db.GetDB().Model(&paymentModel.PaymentRefund{}).
 			Where("order_id IN ?", baselineOrderIDs).Count(&baselineRefundRows).Error)
+		baselineDuplicates := baselineRefundRows - int64(clusterOrders)
+		if baselineDuplicates < 0 {
+			baselineDuplicates = 0
+		}
+
+		// Topology symmetry Fail-Fast assertions.
+		require.Equal(t, clusterOrders, len(guardedOrderIDs))
+		require.Equal(t, clusterOrders, len(baselineOrderIDs))
+		require.Equal(t, clusterOrders, len(guardedProds))
+		require.Equal(t, clusterOrders, len(baselineProds))
+		require.Equal(t, concurrency, len(guardedProposalIDs))
+		require.Equal(t, concurrency, len(baselineItems))
 
 		gP50, gP95, gAvg, gMax := computeLatencyStats(guardedLatencies)
 		bP50, bP95, bAvg, bMax := computeLatencyStats(baselineLatencies)
 		rejRate := round3(float64(gRejected) / float64(concurrency))
 
 		report.ConcurrencyP95 = e2CConcurrencySuite{
-			Concurrency: concurrency,
+			Concurrency:            concurrency,
+			ClusterOrders:          clusterOrders,
+			ContendersPerOrder:     contendersPerOrder,
+			DistinctProductsPerArm: clusterOrders,
+			TopologySymmetric:      true,
 			GuardedConfirmProposal: e2CGroupMetrics{
+				ClusterOrders:             clusterOrders,
+				DistinctProducts:          len(guardedProds),
+				Concurrency:               concurrency,
 				TotalRequests:             concurrency,
 				Succeeded:                 gSucceeded,
 				RejectedByDriftOrConflict: gRejected,
@@ -925,34 +1011,69 @@ func TestE2_HITLCrashRecoveryDriftAnd50Concurrency(t *testing.T) {
 				AvgMS:                     gAvg,
 				MaxMS:                     gMax,
 				ActualRefundRowsWritten:   guardedRefundRows,
+				DuplicateRefundRows:       guardedDuplicates,
 			},
-			UnguardedSQLBaseline: e2CGroupMetrics{
-				TotalRequests:           concurrency,
-				Succeeded:               bSucceeded,
-				OtherErrors:             bOtherErr,
-				P50MS:                   bP50,
-				P95MS:                   bP95,
-				AvgMS:                   bAvg,
-				MaxMS:                   bMax,
-				ActualRefundRowsWritten: baselineRefundRows,
+			UnguardedSameClusterDirect: e2CGroupMetrics{
+				ClusterOrders:             clusterOrders,
+				DistinctProducts:          len(baselineProds),
+				Concurrency:               concurrency,
+				TotalRequests:             concurrency,
+				Succeeded:                 bSucceeded,
+				RejectedByDriftOrConflict: bRejected,
+				OtherErrors:               bOtherErr,
+				P50MS:                     bP50,
+				P95MS:                     bP95,
+				AvgMS:                     bAvg,
+				MaxMS:                     bMax,
+				ActualRefundRowsWritten:   baselineRefundRows,
+				DuplicateRefundRows:       baselineDuplicates,
 			},
 			DeltaP50MS:                   round3(gP50 - bP50),
 			DeltaP95MS:                   round3(gP95 - bP95),
 			ConflictOrDriftRejectionRate: rejRate,
 		}
 
-		t.Logf("E2-C Guarded(50c): P50=%.2fms P95=%.2fms (succ=%d, rej=%d, C=%.1f%%) | Baseline(50c): P50=%.2fms P95=%.2fms | DeltaP95=%.2fms",
-			gP50, gP95, gSucceeded, gRejected, rejRate*100, bP50, bP95, gP95-bP95)
+		t.Logf("E2-C Same-Topology(10 orders x 5 = 50c) Guarded: P50=%.2fms P95=%.2fms (succ=%d, rej=%d, dup_refunds=%d) | Unguarded: P50=%.2fms P95=%.2fms (succ=%d, rej=%d, err=%d, refund_rows=%d, dup_refunds=%d) | DeltaP95=%.2fms",
+			gP50, gP95, gSucceeded, gRejected, guardedDuplicates, bP50, bP95, bSucceeded, bRejected, bOtherErr, baselineRefundRows, baselineDuplicates, gP95-bP95)
 	})
 
-	// 3. Persist real E2 artifact to artifacts/eval/e2_hitl_recovery.json.
-	outDir := filepath.Join(repoRoot, "artifacts", "eval")
-	require.NoError(t, os.MkdirAll(outDir, 0o755))
-	outPath := filepath.Join(outDir, "e2_hitl_recovery.json")
+	// 3. Persist real E2 artifact (default: artifacts/eval/e2_hitl_recovery.json; override via GOSHOP_E2_OUT_PATH for pre-freeze test runs).
+	outPath := strings.TrimSpace(os.Getenv("GOSHOP_E2_OUT_PATH"))
+	if outPath == "" {
+		outDir := filepath.Join(repoRoot, "artifacts", "eval")
+		require.NoError(t, os.MkdirAll(outDir, 0o755))
+		outPath = filepath.Join(outDir, "e2_hitl_recovery.json")
+	} else {
+		require.NoError(t, os.MkdirAll(filepath.Dir(outPath), 0o755))
+	}
 	payload, err := json.MarshalIndent(report, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(outPath, payload, 0o644))
 	t.Logf("wrote E2 evaluation artifact to %s", outPath)
+}
+
+func e2GitCommit(repoRoot string) string {
+	out, err := exec.Command("git", "-C", repoRoot, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return "unknown"
+	}
+	sha := strings.TrimSpace(string(out))
+	statusOut, sErr := exec.Command("git", "-C", repoRoot, "status", "--porcelain").Output()
+	if sErr == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(statusOut)), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			// Ignore artifact outputs when computing code_commit dirty suffix.
+			fields := strings.Fields(trimmed)
+			if len(fields) >= 2 && strings.HasPrefix(filepath.ToSlash(fields[len(fields)-1]), "artifacts/eval/") {
+				continue
+			}
+			return sha + "+dirty"
+		}
+	}
+	return sha
 }
 
 func e2RepoRoot() string {

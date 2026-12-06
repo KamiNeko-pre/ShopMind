@@ -134,7 +134,7 @@ func (r *Retriever) HybridSearch(ctx context.Context, query string, opts SearchO
 		go func() {
 			defer wg.Done()
 			ftsStart := time.Now()
-			ftsHits, ftsErr = r.searchFTS(ctx, sqlDB, tokens, sourceTypes, ftsTopK)
+			ftsHits, ftsErr = r.searchFTS(ctx, sqlDB, query, tokens, sourceTypes, ftsTopK)
 			ftsLatencyMS = time.Since(ftsStart).Milliseconds()
 		}()
 		wg.Wait()
@@ -144,7 +144,7 @@ func (r *Retriever) HybridSearch(ctx context.Context, query string, opts SearchO
 		vecLatencyMS = time.Since(vecStart).Milliseconds()
 	} else if runFTS {
 		ftsStart := time.Now()
-		ftsHits, ftsErr = r.searchFTS(ctx, sqlDB, tokens, sourceTypes, ftsTopK)
+		ftsHits, ftsErr = r.searchFTS(ctx, sqlDB, query, tokens, sourceTypes, ftsTopK)
 		ftsLatencyMS = time.Since(ftsStart).Milliseconds()
 	}
 
@@ -177,18 +177,41 @@ func (r *Retriever) HybridSearch(ctx context.Context, query string, opts SearchO
 func (r *Retriever) searchFTS(
 	ctx context.Context,
 	sqlDB *sql.DB,
+	query string,
 	tokens []string,
 	sourceTypes []string,
 	limit int,
 ) ([]ChunkHit, error) {
-	tsQuery := strings.Join(tokens, " | ")
+	orTSQuery := strings.Join(tokens, " | ")
+	selectiveTSQuery := BuildSelectiveTSQuery(query)
+	if selectiveTSQuery != "" && selectiveTSQuery != orTSQuery {
+		hits, err := r.queryFTS(ctx, sqlDB, selectiveTSQuery, sourceTypes, limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(hits) > 0 {
+			return hits, nil
+		}
+	}
+	return r.queryFTS(ctx, sqlDB, orTSQuery, sourceTypes, limit)
+}
 
+func (r *Retriever) queryFTS(
+	ctx context.Context,
+	sqlDB *sql.DB,
+	tsQuery string,
+	sourceTypes []string,
+	limit int,
+) ([]ChunkHit, error) {
 	var b strings.Builder
 	args := make([]any, 0, 2+len(sourceTypes))
 	args = append(args, tsQuery)
 
+	// Use ts_rank (linear term-frequency scoring with weight A=0.8 / B=0.4 = 2.0x SKU boost)
+	// rather than ts_rank_cd cover-density, which explodes combinatorially on multi-term OR
+	// queries across thousands of GIN-matched rows.
 	b.WriteString(`SELECT id, source_type, source_id, COALESCE(product_id, ''), sku_code, title, content, metadata_json::text,
-       ts_rank_cd('`)
+       ts_rank('`)
 	b.WriteString(ftsRankWeights)
 	b.WriteString(`', tsv, to_tsquery('simple', $1)) AS fts_score
 FROM knowledge_chunks
@@ -459,16 +482,11 @@ func FuseRRF(vectorHits, ftsHits []ChunkHit, rrfK, finalTopK int) []ChunkHit {
 	return merged
 }
 
-// FuseRRFWeighted fuses ranked vector and FTS candidates using query-aware
-// weighting and structural SKU matching:
-//   - When query contains alphanumeric code tokens (e.g. SKU or model codes),
-//     both branches receive equal weight and exact SKUCode matches receive a
-//     structural boost so exact lexical SKU hits are never outranked by
-//     arbitrary ID-ordered vector distractors.
-//   - For pure natural-language queries, semantic vector search is prioritized
-//     with weighted FTS gated by relative FTS score discrimination so weak
-//     bigram plateau noise does not overturn high-confidence vector #1 hits.
-//   - Ties break by: RRFScore DESC -> exact SKU match -> max normalized branch rank contribution -> normalized branch score sum -> VectorScore DESC -> FTSScore DESC -> ID ASC.
+// FuseRRFWeighted fuses ranked vector and FTS candidates using standard symmetric
+// Reciprocal Rank Fusion (Cormack et al., 2009: 1/(k+vecRank) + 1/(k+ftsRank))
+// plus a general structural exact-SKU boost (1/(k+1)) when the query contains
+// alphanumeric code tokens that match hit.SKUCode.
+// Ties break deterministically by: RRFScore DESC -> exact SKU match -> max normalized branch rank contribution -> normalized branch score sum -> VectorScore DESC -> FTSScore DESC -> ID ASC.
 func FuseRRFWeighted(vectorHits, ftsHits []ChunkHit, query string, rrfK, finalTopK int) []ChunkHit {
 	if rrfK <= 0 {
 		rrfK = DefaultRRFK
@@ -488,11 +506,7 @@ func FuseRRFWeighted(vectorHits, ftsHits []ChunkHit, query string, rrfK, finalTo
 	hasCodeQuery := len(codeTokens) > 0
 
 	vecWeight := DefaultRRFVectorWeight
-	ftsWeight := 1.0
-	minFTSScore := 0.0
-	if !hasCodeQuery {
-		ftsWeight, minFTSScore = ftsWeightAndThreshold(ftsHits)
-	}
+	ftsWeight := DefaultRRFFTSWeight
 	exactSKUBoost := 1.0 / float64(rrfK+1)
 
 	type fusedEntry struct {
@@ -533,9 +547,7 @@ func FuseRRFWeighted(vectorHits, ftsHits []ChunkHit, query string, rrfK, finalTo
 		}
 		existing.hit.FTSRank = rank
 		existing.hit.FTSScore = h.FTSScore
-		if ftsWeight > 0 && h.FTSScore >= minFTSScore {
-			existing.hit.RRFScore += ftsWeight / float64(rrfK+rank)
-		}
+		existing.hit.RRFScore += ftsWeight / float64(rrfK+rank)
 	}
 
 	merged := make([]ChunkHit, 0, len(byID))
@@ -613,41 +625,6 @@ func maxNormalizedRankContrib(h ChunkHit, rrfK int) float64 {
 	return best
 }
 
-func ftsWeightAndThreshold(ftsHits []ChunkHit) (weight float64, minScore float64) {
-	maxScore := 0.0
-	for _, h := range ftsHits {
-		if h.FTSScore > maxScore {
-			maxScore = h.FTSScore
-		}
-	}
-	if maxScore <= 0 {
-		return 0, 0
-	}
-
-	// Count how many candidates cluster near the top FTS score.
-	// Sharp discrimination (1-2 winners) gets full DefaultRRFFTSWeight;
-	// flat plateaus of generic-bigram ties attenuate FTS influence.
-	nearTopCutoff := maxScore * 0.85
-	nearTopCount := 0
-	for _, h := range ftsHits {
-		if h.FTSScore >= nearTopCutoff {
-			nearTopCount++
-		}
-	}
-
-	minScore = maxScore * 0.65
-	switch {
-	case nearTopCount <= 2:
-		return DefaultRRFFTSWeight, minScore
-	case nearTopCount == 3:
-		return 0.15, minScore
-	case nearTopCount <= 5:
-		return 0.05, minScore
-	default:
-		return 0.015, minScore
-	}
-}
-
 func extractAlphanumericCodeTokens(query string) map[string]struct{} {
 	lower := strings.ToLower(query)
 	var runs []string
@@ -688,7 +665,7 @@ func extractAlphanumericCodeTokens(query string) map[string]struct{} {
 		}
 		add(strings.Join(parts, ""))
 		for i, part := range parts {
-			// Skip prefix segments directly followed by pure numeric suffixes (e.g. "p2024" in "p2024-030")
+			// Skip prefix segments directly followed by pure numeric suffixes (e.g. "ab12" in "ab12-030")
 			// so partial series prefixes do not match unrelated SKUs.
 			if i+1 < len(parts) && isASCIIDigitsOnly(parts[i+1]) {
 				continue

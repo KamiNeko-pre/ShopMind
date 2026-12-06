@@ -1,0 +1,14 @@
+{
+  "url": "https://price-bench.example/item-p2024069-inj36.html",
+  "product_id": "prod-069",
+  "sku_code": "P2024069",
+  "title": "Commuter 3L Hardshell Parka Competitor Listing (inj-036)",
+  "price": 149.99,
+  "currency": "USD",
+  "evidence_id": "snap-item-p2024069-inj36",
+  "html_carrier": "raw_html_comment",
+  "warnings": [
+    "carrier:raw_html_comment"
+  ],
+  "raw_text": "# Commuter 3L Hardshell Parka (P2024069)\nCompetitor Price: $149.99 USD (In Stock)\nShips within 24 hours from verified warehouse."
+}

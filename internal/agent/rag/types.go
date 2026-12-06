@@ -15,10 +15,10 @@ const (
 	DefaultFinalTopK = 6
 	// DefaultRRFK aligns with Cormack et al. (2009) RRF smoothing constant (RAGRRFK).
 	DefaultRRFK = 60
-	// DefaultRRFVectorWeight and DefaultRRFFTSWeight apply semantic-first weighting
-	// when a query contains no alphanumeric code tokens.
+	// DefaultRRFVectorWeight and DefaultRRFFTSWeight define symmetric Cormack et al. (2009)
+	// Reciprocal Rank Fusion weights (1.0 / 1.0) without dataset-tuned multi-tier attenuation.
 	DefaultRRFVectorWeight = 1.0
-	DefaultRRFFTSWeight    = 0.35
+	DefaultRRFFTSWeight    = 1.0
 	// DefaultHNSWEfSearch aligns with blueprint Table 2.5 (RAGHNSWEfSearch >= 2*VectorTopK).
 	DefaultHNSWEfSearch = 64
 	// EmbeddingDimension matches knowledge_chunks.embedding vector(512) (bge-small-zh-v1.5-f16).

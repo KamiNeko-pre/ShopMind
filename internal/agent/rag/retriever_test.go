@@ -235,8 +235,8 @@ func TestHybridSearch_HybridWithoutEmbedderFallsBackToFTS(t *testing.T) {
 		AddRow("kc-product-prod-004", "product", "prod-004", "prod-004", "wh1000xm5 wh 1000xm5",
 			"Sony WH-1000XM5", "Flagship ANC", `{"product_code":"P2024004"}`, 0.92)
 
-	expectedTSQuery := "索尼 | wh1000xm5 | wh | 1000xm5 | 降噪"
-	mock.ExpectQuery(`SELECT id, source_type, source_id.*ts_rank_cd\('\{0\.1,0\.2,0\.4,0\.8\}', tsv, to_tsquery\('simple', \$1\)\).*WHERE deleted_at IS NULL\s+AND source_type IN \(\$2, \$3\)\s+AND tsv @@ to_tsquery\('simple', \$1\)\s+ORDER BY fts_score DESC, id ASC\s+LIMIT \$4`).
+	expectedTSQuery := "1000xm5 | wh1000xm5"
+	mock.ExpectQuery(`SELECT id, source_type, source_id.*ts_rank\('\{0\.1,0\.2,0\.4,0\.8\}', tsv, to_tsquery\('simple', \$1\)\).*WHERE deleted_at IS NULL\s+AND source_type IN \(\$2, \$3\)\s+AND tsv @@ to_tsquery\('simple', \$1\)\s+ORDER BY fts_score DESC, id ASC\s+LIMIT \$4`).
 		WithArgs(expectedTSQuery, "product", "review", 20).
 		WillReturnRows(rows)
 
@@ -344,7 +344,7 @@ func TestHybridSearch_FullHybridRRFMerge(t *testing.T) {
 	mock.ExpectCommit()
 
 	mock.ExpectQuery(`FROM knowledge_chunks`).
-		WithArgs("wh1000xm5 | wh | 1000xm5", 20).
+		WithArgs("1000xm5 | wh1000xm5", 20).
 		WillReturnRows(sqlmock.NewRows(chunkCols).
 			AddRow("kc-xm5", "product", "prod-004", "prod-004", "p2024004", "Sony WH-1000XM5", "Latest", `{}`, 0.90))
 
@@ -531,7 +531,7 @@ func (c *rendezvousConn) QueryContext(ctx context.Context, query string, _ []dri
 			data: [][]driver.Value{{"64"}},
 		}, nil
 	}
-	if strings.Contains(query, "ts_rank_cd") {
+	if strings.Contains(query, "ts_rank(") {
 		c.ftsOnce.Do(func() { close(c.ftsStarted) })
 		select {
 		case <-c.vecStarted:
@@ -698,45 +698,61 @@ func TestFuseRRFWeighted_ExactSKUOutranksSmallerIDVectorDistractor(t *testing.T)
 	})
 }
 
-func TestFuseRRFWeighted_NaturalLanguageSemanticAndFTSNoise(t *testing.T) {
-	t.Run("VectorTop1NotOverturnedByFlatFTSTemplateNoise", func(t *testing.T) {
-		vecHits := []ChunkHit{
-			{ID: "kc-review-rev-043-1", SourceType: "review", SourceID: "rev-043-1", VectorScore: 0.84},
-			{ID: "kc-review-rev-044-1", SourceType: "review", SourceID: "rev-044-1", VectorScore: 0.78},
-			{ID: "kc-review-rev-045-1", SourceType: "review", SourceID: "rev-045-1", VectorScore: 0.76},
-			{ID: "kc-review-rev-046-1", SourceType: "review", SourceID: "rev-046-1", VectorScore: 0.75},
-			{ID: "kc-review-rev-047-1", SourceType: "review", SourceID: "rev-047-1", VectorScore: 0.74},
-			{ID: "kc-review-rev-001-1", SourceType: "review", SourceID: "rev-001-1", VectorScore: 0.71},
-		}
-		// Six wrong-SKU template reviews tie near maxFTSScore.
-		ftsHits := []ChunkHit{
-			{ID: "kc-review-rev-001-1", SourceType: "review", SourceID: "rev-001-1", FTSScore: 0.80},
-			{ID: "kc-review-rev-046-1", SourceType: "review", SourceID: "rev-046-1", FTSScore: 0.80},
-			{ID: "kc-review-rev-047-1", SourceType: "review", SourceID: "rev-047-1", FTSScore: 0.80},
-			{ID: "kc-review-rev-050-1", SourceType: "review", SourceID: "rev-050-1", FTSScore: 0.80},
-			{ID: "kc-review-rev-051-1", SourceType: "review", SourceID: "rev-051-1", FTSScore: 0.80},
-			{ID: "kc-review-rev-052-1", SourceType: "review", SourceID: "rev-052-1", FTSScore: 0.80},
-		}
-
-		fused := FuseRRFWeighted(vecHits, ftsHits, "戴尔二十七寸四K办公显示器做工质感怎样", 60, 6)
-		require.NotEmpty(t, fused)
-		assert.Equal(t, "kc-review-rev-043-1", fused[0].ID)
+func TestBuildSelectiveTSQuery_AndFallback(t *testing.T) {
+	t.Run("ExtractsCodeTokensForSKUQuery", func(t *testing.T) {
+		assert.Equal(t, "p2024030", BuildSelectiveTSQuery("查询型号 P2024-030 的价格与规格"))
+		assert.Equal(t, "1000xm5 | wh1000xm5", BuildSelectiveTSQuery("索尼WH-1000XM5降噪"))
 	})
 
-	t.Run("DiscriminativeDualHitPromotesVector2To4ToFirst", func(t *testing.T) {
+	t.Run("BuildsAdjacentHanTrigramPairsForChineseSentence", func(t *testing.T) {
+		q := BuildSelectiveTSQuery("无线降噪耳机佩戴")
+		assert.Contains(t, q, "(无线 & 线降)")
+		assert.Contains(t, q, "(线降 & 降噪)")
+		assert.Contains(t, q, "(降噪 & 噪耳)")
+	})
+
+	t.Run("ReturnsEmptyForShortOrPureASCII", func(t *testing.T) {
+		assert.Equal(t, "", BuildSelectiveTSQuery("headphone"))
+		assert.Equal(t, "", BuildSelectiveTSQuery("降噪"))
+	})
+
+	t.Run("FallsBackToORWhenSelectiveReturnsZeroRows", func(t *testing.T) {
+		db, mock := newMockRetrieverDB(t)
+		r := NewRetriever(db, nil, RetrieverConfig{})
+
+		// Selective 3-char Han query returns 0 rows -> cleanly falls back to OR query.
+		mock.ExpectQuery(`FROM knowledge_chunks`).
+			WithArgs("(无线 & 线降) | (线降 & 降噪)", 20).
+			WillReturnRows(sqlmock.NewRows(chunkCols))
+		mock.ExpectQuery(`FROM knowledge_chunks`).
+			WithArgs("无线 | 线降 | 降噪", 20).
+			WillReturnRows(sqlmock.NewRows(chunkCols).
+				AddRow("kc-rev-1", "review", "rev-1", "prod-1", "", "Review", "降噪优秀", `{}`, 0.50))
+
+		hits, metrics, err := r.HybridSearch(context.Background(), "无线降噪", SearchOptions{Mode: ModeFTS})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		assert.Equal(t, "kc-rev-1", hits[0].ID)
+		assert.Equal(t, 1, metrics.FTSCandidates)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+func TestFuseRRFWeighted_SymmetricRRFStandardBehavior(t *testing.T) {
+	t.Run("DualBranchHitOutranksSingleBranchRank1Symmetrically", func(t *testing.T) {
 		vecHits := []ChunkHit{
-			{ID: "kc-coupon-save25-120", SourceType: "coupon", SourceID: "coupon-save25-120", VectorScore: 0.83},
-			{ID: "kc-coupon-save45-200", SourceType: "coupon", SourceID: "coupon-save45-200", VectorScore: 0.81},
-			{ID: "kc-coupon-save10-50", SourceType: "coupon", SourceID: "coupon-save10-50", VectorScore: 0.79},
+			{ID: "kc-a", SourceType: "review", SourceID: "rev-a", VectorScore: 0.84},
+			{ID: "kc-b", SourceType: "review", SourceID: "rev-b", VectorScore: 0.80},
 		}
 		ftsHits := []ChunkHit{
-			{ID: "kc-coupon-save10-50", SourceType: "coupon", SourceID: "coupon-save10-50", FTSScore: 2.40},
-			// Weak FTS tail below relative discrimination threshold (0.80 < 0.65 * 2.40).
-			{ID: "kc-coupon-save25-120", SourceType: "coupon", SourceID: "coupon-save25-120", FTSScore: 0.80},
+			{ID: "kc-c", SourceType: "review", SourceID: "rev-c", FTSScore: 0.90},
+			{ID: "kc-b", SourceType: "review", SourceID: "rev-b", FTSScore: 0.70},
 		}
 
-		fused := FuseRRFWeighted(vecHits, ftsHits, "订单金额刚满五十美元想直接立减十块钱有什么公开券可用", 60, 6)
+		fused := FuseRRFWeighted(vecHits, ftsHits, "日常通勤降噪耳机评价", 60, 6)
 		require.Len(t, fused, 3)
-		assert.Equal(t, "kc-coupon-save10-50", fused[0].ID)
+		// Dual hit kc-b gets 1/62 + 1/62 = 2/62 > single rank-1 (1/61).
+		assert.Equal(t, "kc-b", fused[0].ID)
+		assert.InDelta(t, 2.0/62.0, fused[0].RRFScore, 1e-12)
 	})
 }

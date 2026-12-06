@@ -1,6 +1,7 @@
 package rag
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -118,4 +119,98 @@ func splitNonEmpty(s string, sep rune) []string {
 		}
 	}
 	return out
+}
+
+// BuildSelectiveTSQuery constructs a higher-selectivity PostgreSQL tsquery to avoid
+// wide single-bigram OR fanout on large tables:
+//   - If the query contains alphanumeric SKU/model code tokens (e.g. "wh1000xm5"),
+//     search only those code tokens first.
+//   - Otherwise, if the query contains contiguous CJK runs of length >= 3, pair
+//     adjacent bigrams as "(b_i & b_{i+1})" (3-character phrase matches) alongside
+//     non-trivial ASCII words.
+//   - Returns "" when no stricter form applies (e.g. short 1-2 char or pure ASCII queries),
+//     signaling the caller to run the standard OR query directly.
+func BuildSelectiveTSQuery(query string) string {
+	if strings.TrimSpace(query) == "" {
+		return ""
+	}
+	if codeSet := extractAlphanumericCodeTokens(query); len(codeSet) > 0 {
+		codes := make([]string, 0, len(codeSet))
+		for tok := range codeSet {
+			codes = append(codes, tok)
+		}
+		sort.Strings(codes)
+		return strings.Join(codes, " | ")
+	}
+
+	lower := strings.ToLower(query)
+	var clauses []string
+	seen := make(map[string]struct{})
+	hasHanPair := false
+	add := func(c string) {
+		if c == "" {
+			return
+		}
+		if _, ok := seen[c]; ok {
+			return
+		}
+		seen[c] = struct{}{}
+		clauses = append(clauses, c)
+	}
+
+	var asciiBuf strings.Builder
+	var hanRunes []rune
+
+	flushASCII := func() {
+		if asciiBuf.Len() == 0 {
+			return
+		}
+		chunk := asciiBuf.String()
+		asciiBuf.Reset()
+		parts := splitNonEmpty(chunk, '-')
+		if len(parts) > 1 {
+			joined := strings.Join(parts, "")
+			if len(joined) >= 2 {
+				add(joined)
+			}
+		}
+		for _, p := range parts {
+			if len(p) >= 2 {
+				add(p)
+			}
+		}
+	}
+
+	flushHan := func() {
+		if len(hanRunes) >= 3 {
+			for i := 0; i+2 < len(hanRunes); i++ {
+				b1 := string(hanRunes[i : i+2])
+				b2 := string(hanRunes[i+1 : i+3])
+				add("(" + b1 + " & " + b2 + ")")
+				hasHanPair = true
+			}
+		}
+		hanRunes = hanRunes[:0]
+	}
+
+	for _, r := range lower {
+		switch {
+		case isASCIIAlphaNum(r) || r == '-':
+			flushHan()
+			asciiBuf.WriteRune(r)
+		case isHan(r):
+			flushASCII()
+			hanRunes = append(hanRunes, r)
+		default:
+			flushASCII()
+			flushHan()
+		}
+	}
+	flushASCII()
+	flushHan()
+
+	if !hasHanPair || len(clauses) == 0 {
+		return ""
+	}
+	return strings.Join(clauses, " | ")
 }

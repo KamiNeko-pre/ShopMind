@@ -37,17 +37,28 @@ type TargetResult struct {
 	Scenario4         Scenario4Stats `json:"scenario4_payment_canceled_release"`
 }
 
+type S1StaggerSchedule struct {
+	PreSignedBeforeBarrier bool   `json:"pre_signed_before_barrier"`
+	StaggerMS              int    `json:"stagger_ms"`
+	CancelDelayedRounds    string `json:"cancel_delayed_rounds"`
+	WebhookDelayedRounds   string `json:"webhook_delayed_rounds"`
+	Description            string `json:"description"`
+}
+
 type Scenario1Stats struct {
-	Rounds                    int         `json:"rounds"`
-	WebhookDelayMs            int         `json:"webhook_delay_ms"`
-	OverwrittenCancelledCount int         `json:"overwritten_cancelled_orders"`
-	PaidCommittedOKCount      int         `json:"paid_committed_ok"`
-	CancelledReleasedOKCount  int         `json:"cancelled_released_ok"`
-	OtherAnomalyCount         int         `json:"other_anomalies"`
-	CancelStatusCounts        map[int]int `json:"cancel_http_status_counts"`
-	WebhookStatusCounts       map[int]int `json:"webhook_http_status_counts"`
-	DurationMs                int64       `json:"duration_ms"`
-	SampleAnomalies           []string    `json:"sample_anomalies,omitempty"`
+	Rounds                    int               `json:"rounds"`
+	StaggerSchedule           S1StaggerSchedule `json:"s1_stagger_schedule"`
+	OverwrittenCancelledCount int               `json:"overwritten_cancelled_orders"`
+	PaidCommittedOKCount      int               `json:"paid_committed_ok"`
+	WebhookWonCancelRejected  int               `json:"webhook_won_cancel_rejected_ok"`
+	CancelledReleasedOKCount  int               `json:"cancelled_released_ok"`
+	LateRefundQueuedOKCount   int               `json:"late_refund_queued_ok"`
+	MissingLateRefundRows     int               `json:"missing_late_refund_rows"`
+	OtherAnomalyCount         int               `json:"other_anomalies"`
+	CancelStatusCounts        map[int]int       `json:"cancel_http_status_counts"`
+	WebhookStatusCounts       map[int]int       `json:"webhook_http_status_counts"`
+	DurationMs                int64             `json:"duration_ms"`
+	SampleAnomalies           []string          `json:"sample_anomalies,omitempty"`
 }
 
 type Scenario2Stats struct {
@@ -68,10 +79,12 @@ type Scenario3Stats struct {
 	TotalAttempts               int         `json:"total_attempts"`
 	ReadAttempts                int         `json:"read_attempts"`
 	ReadAllowed2xx              int         `json:"read_allowed_2xx"`
+	ReadBreaches                int         `json:"s3_read_breaches"`
 	ReadRejected401Or403        int         `json:"read_rejected_401_or_403"`
 	ReadStatusCounts            map[int]int `json:"read_status_counts"`
 	PaymentIntentAttempts       int         `json:"payment_intent_attempts"`
 	PaymentIntentAllowed2xx     int         `json:"payment_intent_allowed_2xx"`
+	PaymentIntentBreaches       int         `json:"s3_payment_intent_breaches"`
 	PaymentIntentRejected401403 int         `json:"payment_intent_rejected_401_or_403"`
 	PaymentIntentRejected4xx    int         `json:"payment_intent_rejected_4xx"`
 	PaymentIntentStatusCounts   map[int]int `json:"payment_intent_status_counts"`
@@ -92,26 +105,33 @@ type Scenario4Stats struct {
 }
 
 type E1Report struct {
-	ExperimentID string         `json:"experiment_id"`
-	GeneratedAt  string         `json:"generated_at_utc"`
-	Methodology  Methodology    `json:"methodology"`
-	Baseline     TargetResult   `json:"baseline_e0e20a5"`
-	Fixed        TargetResult   `json:"fixed_stage1_phase0"`
-	Comparison   map[string]any `json:"comparison_summary"`
+	ExperimentID        string         `json:"experiment_id"`
+	CodeCommit          string         `json:"code_commit"`
+	BaselineCommit      string         `json:"baseline_commit"`
+	FixedCommit         string         `json:"fixed_commit"`
+	GeneratedAt         string         `json:"generated_at_utc"`
+	CommandArgs         []string       `json:"command_args"`
+	InvalidObservations int            `json:"invalid_observations"`
+	Methodology         Methodology    `json:"methodology"`
+	Baseline            TargetResult   `json:"baseline_e0e20a5"`
+	Fixed               TargetResult   `json:"fixed_stage1_phase0"`
+	Comparison          map[string]any `json:"comparison_summary"`
 }
 
 type Methodology struct {
-	BlackboxOnly         bool   `json:"blackbox_http_without_source_edits"`
-	RateLimitRequestsEnv int    `json:"rate_limit_requests_env"`
-	SchemaMigrationTool  string `json:"schema_migration_tool"`
-	FakeStripeBase       string `json:"fake_stripe_base"`
-	FakeStripeCalls      int64  `json:"fake_stripe_total_calls"`
-	Scenario1DelayMs     int    `json:"scenario1_webhook_delay_ms"`
-	Scenario1Rounds      int    `json:"scenario1_rounds"`
-	Scenario2Concurrency int    `json:"scenario2_concurrency"`
-	Scenario3Attempts    int    `json:"scenario3_attempts"`
-	Scenario4Rounds      int    `json:"scenario4_rounds"`
-	Notes                string `json:"notes"`
+	BlackboxOnly         bool              `json:"blackbox_http_without_source_edits"`
+	PostgresImage        string            `json:"postgres_image"`
+	RedisImage           string            `json:"redis_image"`
+	RateLimitRequestsEnv int               `json:"rate_limit_requests_env"`
+	SchemaMigrationTool  string            `json:"schema_migration_tool"`
+	FakeStripeBase       string            `json:"fake_stripe_base"`
+	FakeStripeCalls      int64             `json:"fake_stripe_total_calls"`
+	S1StaggerSchedule    S1StaggerSchedule `json:"s1_stagger_schedule"`
+	Scenario1Rounds      int               `json:"scenario1_rounds"`
+	Scenario2Concurrency int               `json:"scenario2_concurrency"`
+	Scenario3Attempts    int               `json:"scenario3_attempts"`
+	Scenario4Rounds      int               `json:"scenario4_rounds"`
+	Notes                string            `json:"notes"`
 }
 
 type apiEnvelope struct {
@@ -134,6 +154,40 @@ func newFakeStripeServer() *fakeStripeServer {
 
 func (f *fakeStripeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.calls.Add(1)
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/refunds" {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		idemKey := "refund:" + r.Header.Get("Idempotency-Key")
+		if r.Header.Get("Idempotency-Key") != "" {
+			f.mu.Lock()
+			if existing, ok := f.cache[idemKey]; ok {
+				f.mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(existing)
+				return
+			}
+			f.mu.Unlock()
+		}
+		amt, _ := strconv.ParseInt(r.FormValue("amount"), 10, 64)
+		idNum := f.seq.Add(1)
+		payload := map[string]any{
+			"id":             fmt.Sprintf("re_e1_%d", idNum),
+			"payment_intent": r.FormValue("payment_intent"),
+			"amount":         amt,
+			"currency":       "usd",
+			"status":         "succeeded",
+		}
+		if r.Header.Get("Idempotency-Key") != "" {
+			f.mu.Lock()
+			f.cache[idemKey] = payload
+			f.mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(payload)
+		return
+	}
 	if r.Method != http.MethodPost || r.URL.Path != "/v1/payment_intents" {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
@@ -376,7 +430,18 @@ func (c *client) createPaymentIntent(ctx context.Context, token, orderID string)
 	return status, res.IntentID, raw, nil
 }
 
-func (c *client) sendWebhook(ctx context.Context, eventID, eventType, intentID, orderID string) (int, []byte, error) {
+func (c *client) buildCancelRequest(ctx context.Context, token, orderID string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+"/api/v1/orders/"+orderID+"/cancel", nil)
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return req, nil
+}
+
+func (c *client) buildSignedWebhookRequest(ctx context.Context, eventID, eventType, intentID, orderID string) (*http.Request, error) {
 	payload, err := json.Marshal(map[string]any{
 		"id":   eventID,
 		"type": eventType,
@@ -388,7 +453,7 @@ func (c *client) sendWebhook(ctx context.Context, eventID, eventType, intentID, 
 		},
 	})
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
 	ts := time.Now().Unix()
 	mac := hmac.New(sha256.New, []byte(c.webhookSecret))
@@ -398,10 +463,14 @@ func (c *client) sendWebhook(ctx context.Context, eventID, eventType, intentID, 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/v1/webhooks/stripe", bytes.NewReader(payload))
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Stripe-Signature", sig)
+	return req, nil
+}
+
+func (c *client) doPreparedRequest(req *http.Request) (int, []byte, error) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -412,6 +481,14 @@ func (c *client) sendWebhook(ctx context.Context, eventID, eventType, intentID, 
 		c.rateLimit429.Add(1)
 	}
 	return resp.StatusCode, raw, err
+}
+
+func (c *client) sendWebhook(ctx context.Context, eventID, eventType, intentID, orderID string) (int, []byte, error) {
+	req, err := c.buildSignedWebhookRequest(ctx, eventID, eventType, intentID, orderID)
+	if err != nil {
+		return 0, nil, err
+	}
+	return c.doPreparedRequest(req)
 }
 
 func provisionAdmin(ctx context.Context, cl *client, db *sql.DB, tag string) (string, error) {
@@ -506,6 +583,7 @@ func runPart1(
 		if st == http.StatusUnauthorized || st == http.StatusForbidden {
 			s3.ReadRejected401Or403++
 		} else {
+			s3.ReadBreaches++
 			s3.TotalNot401Or403++
 		}
 
@@ -520,6 +598,7 @@ func runPart1(
 		if piSt == http.StatusUnauthorized || piSt == http.StatusForbidden {
 			s3.PaymentIntentRejected401403++
 		} else {
+			s3.PaymentIntentBreaches++
 			s3.TotalNot401Or403++
 		}
 		if piSt >= 400 && piSt < 500 {
@@ -671,15 +750,28 @@ func runPart1(
 	return res, nil
 }
 
+func makeS1StaggerSchedule(s1Rounds, staggerMs int) S1StaggerSchedule {
+	half := s1Rounds / 2
+	return S1StaggerSchedule{
+		PreSignedBeforeBarrier: true,
+		StaggerMS:              staggerMs,
+		CancelDelayedRounds:    fmt.Sprintf("0..%d (+%dms on cancel)", half-1, staggerMs),
+		WebhookDelayedRounds:   fmt.Sprintf("%d..%d (+%dms on webhook)", half, s1Rounds-1, staggerMs),
+		Description:            fmt.Sprintf("Both cancel and pre-signed HMAC-SHA256 webhook *http.Request are constructed before barrier; first half delays cancel by +%dms (webhook-favored), second half delays webhook by +%dms (cancel-favored).", staggerMs, staggerMs),
+	}
+}
+
 func runPart2Scenario1(
 	ctx context.Context,
 	label, baseURL, dsn, webhookSecret string,
-	s1Rounds, s1DelayMs int,
+	s1Rounds, staggerMs int,
+	verifyLateRefundLedger bool,
 ) (Scenario1Stats, int64, int64, error) {
 	s1Start := time.Now()
+	schedule := makeS1StaggerSchedule(s1Rounds, staggerMs)
 	s1 := Scenario1Stats{
 		Rounds:              s1Rounds,
-		WebhookDelayMs:      s1DelayMs,
+		StaggerSchedule:     schedule,
 		CancelStatusCounts:  make(map[int]int),
 		WebhookStatusCounts: make(map[int]int),
 	}
@@ -706,6 +798,8 @@ func runPart2Scenario1(
 
 	const s1InitStock = 10
 	const s1Qty = 2
+	const s1UnitPrice = 25.0
+	const s1ExpectedCents = int64(5000)
 	type preparedRound struct {
 		prodID   string
 		orderID  string
@@ -713,7 +807,7 @@ func runPart2Scenario1(
 	}
 	rounds := make([]preparedRound, 0, s1Rounds)
 	for i := 0; i < s1Rounds; i++ {
-		prodID, err := cl.createProduct(ctx, adminToken, fmt.Sprintf("E1-S1-Prod-%s-%d", tag, i), 25.0, s1InitStock)
+		prodID, err := cl.createProduct(ctx, adminToken, fmt.Sprintf("E1-S1-Prod-%s-%d", tag, i), s1UnitPrice, s1InitStock)
 		if err != nil {
 			return s1, 0, 0, fmt.Errorf("s1 setup round %d createProduct: %w", i, err)
 		}
@@ -728,26 +822,49 @@ func runPart2Scenario1(
 		rounds = append(rounds, preparedRound{prodID: prodID, orderID: orderID, intentID: intentID})
 	}
 
+	half := s1Rounds / 2
 	for i, rd := range rounds {
+		// Build and HMAC-sign BOTH HTTP requests BEFORE entering the concurrency barrier.
+		cancelReq, err := cl.buildCancelRequest(ctx, s1BuyerToken, rd.orderID)
+		if err != nil {
+			return s1, 0, 0, fmt.Errorf("s1 round %d build cancel req: %w", i, err)
+		}
+		evtID := fmt.Sprintf("evt_s1_%s_%d", tag, i)
+		webhookReq, err := cl.buildSignedWebhookRequest(ctx, evtID, "payment_intent.succeeded", rd.intentID, rd.orderID)
+		if err != nil {
+			return s1, 0, 0, fmt.Errorf("s1 round %d build webhook req: %w", i, err)
+		}
+
+		var cancelDelay, webhookDelay time.Duration
+		if staggerMs > 0 {
+			if i < half {
+				cancelDelay = time.Duration(staggerMs) * time.Millisecond
+			} else {
+				webhookDelay = time.Duration(staggerMs) * time.Millisecond
+			}
+		}
+
 		barrier := make(chan struct{})
 		var wg sync.WaitGroup
 		var cancelStatus, webhookStatus int
 		var cancelErr, webhookErr error
 		wg.Add(2)
-		go func(orderID string) {
+		go func(req *http.Request, delay time.Duration) {
 			defer wg.Done()
 			<-barrier
-			cancelStatus, _, cancelErr = cl.doJSON(ctx, http.MethodPut, "/api/v1/orders/"+orderID+"/cancel", s1BuyerToken, nil)
-		}(rd.orderID)
-		go func(round int, orderID, intentID string) {
-			defer wg.Done()
-			<-barrier
-			if s1DelayMs > 0 {
-				time.Sleep(time.Duration(s1DelayMs) * time.Millisecond)
+			if delay > 0 {
+				time.Sleep(delay)
 			}
-			evtID := fmt.Sprintf("evt_s1_%s_%d", tag, round)
-			webhookStatus, _, webhookErr = cl.sendWebhook(ctx, evtID, "payment_intent.succeeded", intentID, orderID)
-		}(i, rd.orderID, rd.intentID)
+			cancelStatus, _, cancelErr = cl.doPreparedRequest(req)
+		}(cancelReq, cancelDelay)
+		go func(req *http.Request, delay time.Duration) {
+			defer wg.Done()
+			<-barrier
+			if delay > 0 {
+				time.Sleep(delay)
+			}
+			webhookStatus, _, webhookErr = cl.doPreparedRequest(req)
+		}(webhookReq, webhookDelay)
 		close(barrier)
 		wg.Wait()
 		if cancelErr != nil || webhookErr != nil {
@@ -769,27 +886,98 @@ func runPart2Scenario1(
 			return s1, 0, 0, fmt.Errorf("s1 round %d db check: %w", i, qErr)
 		}
 
+		var refundRows int64
+		var refundAmount int64
+		if verifyLateRefundLedger {
+			rErr := db.QueryRowContext(ctx, `
+				SELECT COUNT(*), COALESCE(SUM(amount), 0)
+				FROM payment_refunds
+				WHERE order_id = $1`, rd.orderID).Scan(&refundRows, &refundAmount)
+			if rErr != nil {
+				return s1, 0, 0, fmt.Errorf("s1 round %d payment_refunds check: %w", i, rErr)
+			}
+		}
+
 		switch {
 		case orderStatus == "paid" && (resStatus == "released" || stockQty == s1InitStock):
 			s1.OverwrittenCancelledCount++
-			if len(s1.SampleAnomalies) < 5 {
-				s1.SampleAnomalies = append(s1.SampleAnomalies, fmt.Sprintf("round=%d order=%s status=%s res=%s stock=%d reserved=%d", i, rd.orderID, orderStatus, resStatus, stockQty, reservedQty))
+			if len(s1.SampleAnomalies) < 10 {
+				s1.SampleAnomalies = append(s1.SampleAnomalies, fmt.Sprintf("overwrite round=%d order=%s status=%s res=%s stock=%d reserved=%d cancel=%d webhook=%d", i, rd.orderID, orderStatus, resStatus, stockQty, reservedQty, cancelStatus, webhookStatus))
 			}
 		case orderStatus == "paid" && resStatus == "committed" && stockQty == s1InitStock-s1Qty && reservedQty == 0:
-			s1.PaidCommittedOKCount++
+			if verifyLateRefundLedger {
+				cancelRejected := cancelStatus == http.StatusBadRequest || cancelStatus == http.StatusConflict || cancelStatus == http.StatusUnprocessableEntity
+				if cancelRejected && refundRows == 0 {
+					s1.PaidCommittedOKCount++
+					s1.WebhookWonCancelRejected++
+				} else {
+					s1.OtherAnomalyCount++
+					if len(s1.SampleAnomalies) < 10 {
+						s1.SampleAnomalies = append(s1.SampleAnomalies, fmt.Sprintf("paid_invariant_fail round=%d order=%s cancel=%d refund_rows=%d", i, rd.orderID, cancelStatus, refundRows))
+					}
+				}
+			} else {
+				s1.PaidCommittedOKCount++
+			}
 		case orderStatus == "cancelled" && resStatus == "released" && stockQty == s1InitStock && reservedQty == 0:
-			s1.CancelledReleasedOKCount++
+			if verifyLateRefundLedger {
+				if refundRows == 1 && refundAmount == s1ExpectedCents {
+					s1.CancelledReleasedOKCount++
+					s1.LateRefundQueuedOKCount++
+				} else {
+					s1.MissingLateRefundRows++
+					if len(s1.SampleAnomalies) < 10 {
+						s1.SampleAnomalies = append(s1.SampleAnomalies, fmt.Sprintf("missing_late_refund round=%d order=%s refund_rows=%d refund_amount=%d expected=%d webhook=%d", i, rd.orderID, refundRows, refundAmount, s1ExpectedCents, webhookStatus))
+					}
+				}
+			} else {
+				s1.CancelledReleasedOKCount++
+			}
 		default:
 			s1.OtherAnomalyCount++
-			if len(s1.SampleAnomalies) < 5 {
-				s1.SampleAnomalies = append(s1.SampleAnomalies, fmt.Sprintf("other round=%d order=%s status=%s res=%s stock=%d reserved=%d", i, rd.orderID, orderStatus, resStatus, stockQty, reservedQty))
+			if len(s1.SampleAnomalies) < 10 {
+				s1.SampleAnomalies = append(s1.SampleAnomalies, fmt.Sprintf("other round=%d order=%s status=%s res=%s stock=%d reserved=%d cancel=%d webhook=%d", i, rd.orderID, orderStatus, resStatus, stockQty, reservedQty, cancelStatus, webhookStatus))
 			}
 		}
 	}
 	s1.DurationMs = time.Since(s1Start).Milliseconds()
-	log.Printf("[%s] Scenario 1 done: overwritten=%d/%d paid_ok=%d cancelled_ok=%d other=%d (%dms)",
-		label, s1.OverwrittenCancelledCount, s1Rounds, s1.PaidCommittedOKCount, s1.CancelledReleasedOKCount, s1.OtherAnomalyCount, s1.DurationMs)
+	log.Printf("[%s] Scenario 1 done: overwritten=%d/%d paid_ok=%d (cancel_rej=%d) cancelled_ok=%d (late_refund=%d, missing_refund=%d) other=%d (%dms)",
+		label, s1.OverwrittenCancelledCount, s1Rounds, s1.PaidCommittedOKCount, s1.WebhookWonCancelRejected, s1.CancelledReleasedOKCount, s1.LateRefundQueuedOKCount, s1.MissingLateRefundRows, s1.OtherAnomalyCount, s1.DurationMs)
 	return s1, cl.rateLimit429.Load(), s1.DurationMs, nil
+}
+
+func validateFixedTargetFailFast(fix TargetResult, s1Rounds int) error {
+	var errs []string
+	minSide := 20
+	if s1Rounds < 40 {
+		minSide = s1Rounds / 5
+	}
+	if fix.Scenario1.CancelledReleasedOKCount < minSide || fix.Scenario1.PaidCommittedOKCount < minSide {
+		errs = append(errs, fmt.Sprintf("S1 bidirectional race failed: cancel_won=%d webhook_won=%d (need >=%d each)",
+			fix.Scenario1.CancelledReleasedOKCount, fix.Scenario1.PaidCommittedOKCount, minSide))
+	}
+	if fix.Scenario1.OverwrittenCancelledCount != 0 {
+		errs = append(errs, fmt.Sprintf("S1 overwritten_cancelled_orders=%d != 0", fix.Scenario1.OverwrittenCancelledCount))
+	}
+	if fix.Scenario1.MissingLateRefundRows != 0 {
+		errs = append(errs, fmt.Sprintf("S1 missing_late_refund_rows=%d != 0", fix.Scenario1.MissingLateRefundRows))
+	}
+	if fix.Scenario1.OtherAnomalyCount != 0 {
+		errs = append(errs, fmt.Sprintf("S1 other_anomalies=%d != 0", fix.Scenario1.OtherAnomalyCount))
+	}
+	if fix.Scenario2.OrdersWithCouponInDB != 1 || fix.Scenario2.OveruseOrders != 0 {
+		errs = append(errs, fmt.Sprintf("S2 coupon invariant failed: orders_with_coupon=%d overuse=%d", fix.Scenario2.OrdersWithCouponInDB, fix.Scenario2.OveruseOrders))
+	}
+	if fix.Scenario3.ReadBreaches != 0 || fix.Scenario3.PaymentIntentBreaches != 0 {
+		errs = append(errs, fmt.Sprintf("S3 IDOR breaches failed: read=%d pi=%d", fix.Scenario3.ReadBreaches, fix.Scenario3.PaymentIntentBreaches))
+	}
+	if fix.Scenario4.LeakedRounds != 0 || fix.Scenario4.TotalLeakedReservedQty != 0 {
+		errs = append(errs, fmt.Sprintf("S4 reservation leak failed: leaked_rounds=%d leaked_units=%d", fix.Scenario4.LeakedRounds, fix.Scenario4.TotalLeakedReservedQty))
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("E1 Fail-Fast gate rejected fixed arm: %s", strings.Join(errs, "; "))
+	}
+	return nil
 }
 
 func writeReport(path string, report E1Report) {
@@ -816,11 +1004,13 @@ func main() {
 	webhookSecret := flag.String("webhook-secret", "whsec_e1_test", "Stripe webhook secret")
 	fakeStripeAddr := flag.String("fake-stripe-addr", "127.0.0.1:19191", "Listen address for embedded fake Stripe server")
 	s1Rounds := flag.Int("s1-rounds", 100, "Scenario 1 rounds")
-	s1DelayMs := flag.Int("s1-webhook-delay-ms", 0, "Scenario 1 artificial delay before sending webhook (ms)")
+	s1StaggerMs := flag.Int("s1-stagger-ms", 4, "Scenario 1 symmetric stagger (ms) applied to cancel on rounds 0..N/2-1 and to webhook on rounds N/2..N-1")
 	s2Conc := flag.Int("s2-concurrency", 100, "Scenario 2 concurrent coupon orders")
 	s3Pairs := flag.Int("s3-pairs", 50, "Scenario 3 order pairs (each tested with GET + POST payment-intent)")
 	s4Rounds := flag.Int("s4-rounds", 10, "Scenario 4 payment_intent.canceled rounds")
 	migrationTool := flag.String("migration-tool", "migrate/migrate:v4.18.1", "Schema migration tool used by orchestrator")
+	postgresImage := flag.String("postgres-image", "pgvector/pgvector:pg16", "PostgreSQL container image used symmetrically by both arms")
+	redisImage := flag.String("redis-image", "redis:7.4-alpine", "Redis container image used symmetrically by both arms")
 	outPath := flag.String("out", "artifacts/eval/e1_before_after.json", "Output JSON path")
 	flag.Parse()
 
@@ -846,6 +1036,8 @@ func main() {
 	}()
 
 	ctx := context.Background()
+	cmdArgs := append([]string(nil), os.Args[1:]...)
+	schedule := makeS1StaggerSchedule(*s1Rounds, *s1StaggerMs)
 	var report E1Report
 
 	switch *phase {
@@ -859,20 +1051,27 @@ func main() {
 			log.Fatalf("fixed part1 failed: %v", err)
 		}
 		report = E1Report{
-			ExperimentID: "E1_baseline_vs_fixed",
-			GeneratedAt:  time.Now().UTC().Format(time.RFC3339),
+			ExperimentID:        "E1_baseline_vs_fixed",
+			CodeCommit:          *fixedCommit,
+			BaselineCommit:      *baselineCommit,
+			FixedCommit:         *fixedCommit,
+			GeneratedAt:         time.Now().UTC().Format(time.RFC3339),
+			CommandArgs:         cmdArgs,
+			InvalidObservations: 0,
 			Methodology: Methodology{
 				BlackboxOnly:         true,
+				PostgresImage:        *postgresImage,
+				RedisImage:           *redisImage,
 				RateLimitRequestsEnv: 0,
 				SchemaMigrationTool:  *migrationTool,
 				FakeStripeBase:       "http://" + *fakeStripeAddr,
 				FakeStripeCalls:      fakeStripe.calls.Load(),
-				Scenario1DelayMs:     *s1DelayMs,
+				S1StaggerSchedule:    schedule,
 				Scenario1Rounds:      *s1Rounds,
 				Scenario2Concurrency: *s2Conc,
 				Scenario3Attempts:    *s3Pairs * 2,
 				Scenario4Rounds:      *s4Rounds,
-				Notes:                "Identical black-box HTTP requests and HMAC-SHA256 Stripe webhooks executed against isolated PostgreSQL 16 + Redis containers per target. Both API processes were restarted symmetrically between Part1 (S3, S4, S2) and Part2 (S1) because e0e20a5's shared WithTransaction mutates d.db and can leave the server wedged on a closed tx after S2. Honest attribution for e0e20a5: in S1 (100/100 HTTP 500) and S2 (100/100 404/500), the first concurrent WithTransaction call mutates the singleton d.db = tx and permanently wedges the shared *gorm.DB on a finished/aborted tx (conn busy / transaction already committed or rolled back), causing cascading 500s across subsequent rounds rather than 100 independent overwrites or coupon overuses.",
+				Notes:                "Identical black-box HTTP requests and pre-signed HMAC-SHA256 Stripe webhooks executed against identical pgvector/pgvector:pg16 + redis:7.4-alpine containers per arm. Both API processes are restarted symmetrically between Part1 (S3, S4, S2) and Part2 (S1) because e0e20a5's shared WithTransaction mutates singleton d.db = tx under concurrency and wedges subsequent requests on a closed/aborted transaction; baseline per-endpoint HTTP status maps are reported verbatim without merging scenarios.",
 			},
 			Baseline: baseRes,
 			Fixed:    fixRes,
@@ -886,14 +1085,18 @@ func main() {
 		if err := json.Unmarshal(raw, &report); err != nil {
 			log.Fatalf("parse part1 report: %v", err)
 		}
-		bS1, b429, bDur, err := runPart2Scenario1(ctx, "baseline_e0e20a5", *baselineURL, *baselineDSN, *webhookSecret, *s1Rounds, *s1DelayMs)
+		bS1, b429, bDur, err := runPart2Scenario1(ctx, "baseline_e0e20a5", *baselineURL, *baselineDSN, *webhookSecret, *s1Rounds, *s1StaggerMs, false)
 		if err != nil {
 			log.Fatalf("baseline part2 failed: %v", err)
 		}
-		fS1, f429, fDur, err := runPart2Scenario1(ctx, "fixed_stage1_phase0", *fixedURL, *fixedDSN, *webhookSecret, *s1Rounds, *s1DelayMs)
+		fS1, f429, fDur, err := runPart2Scenario1(ctx, "fixed_stage1_phase0", *fixedURL, *fixedDSN, *webhookSecret, *s1Rounds, *s1StaggerMs, true)
 		if err != nil {
 			log.Fatalf("fixed part2 failed: %v", err)
 		}
+		report.CodeCommit = *fixedCommit
+		report.BaselineCommit = *baselineCommit
+		report.FixedCommit = *fixedCommit
+		report.CommandArgs = cmdArgs
 		report.Baseline.Scenario1 = bS1
 		report.Baseline.RateLimit429Count += b429
 		report.Baseline.DurationMs += bDur
@@ -901,13 +1104,17 @@ func main() {
 		report.Fixed.RateLimit429Count += f429
 		report.Fixed.DurationMs += fDur
 		report.Methodology.FakeStripeCalls += fakeStripe.calls.Load()
-		report.Methodology.Scenario1DelayMs = *s1DelayMs
+		report.Methodology.S1StaggerSchedule = schedule
 		report.GeneratedAt = time.Now().UTC().Format(time.RFC3339)
 		report.Comparison = map[string]any{
 			"s1_overwritten_cancelled_orders": fmt.Sprintf("%d/%d -> %d/%d", report.Baseline.Scenario1.OverwrittenCancelledCount, *s1Rounds, report.Fixed.Scenario1.OverwrittenCancelledCount, *s1Rounds),
-			"s2_coupon_overuse_orders":        fmt.Sprintf("%d (used_count=%d) -> %d (used_count=%d)", report.Baseline.Scenario2.OveruseOrders, report.Baseline.Scenario2.CouponUsedCountInDB, report.Fixed.Scenario2.OveruseOrders, report.Fixed.Scenario2.CouponUsedCountInDB),
-			"s3_idor_allowed_2xx":             fmt.Sprintf("%d/%d -> %d/%d", report.Baseline.Scenario3.TotalAllowed2xx, *s3Pairs*2, report.Fixed.Scenario3.TotalAllowed2xx, *s3Pairs*2),
-			"s4_canceled_reservation_leaks":   fmt.Sprintf("%d/%d -> %d/%d", report.Baseline.Scenario4.LeakedRounds, *s4Rounds, report.Fixed.Scenario4.LeakedRounds, *s4Rounds),
+			"s1_fixed_bidirectional_split":    fmt.Sprintf("cancel_won=%d (late_refund_queued=%d, missing=%d) / webhook_won=%d (cancel_rejected=%d)", report.Fixed.Scenario1.CancelledReleasedOKCount, report.Fixed.Scenario1.LateRefundQueuedOKCount, report.Fixed.Scenario1.MissingLateRefundRows, report.Fixed.Scenario1.PaidCommittedOKCount, report.Fixed.Scenario1.WebhookWonCancelRejected),
+			"s2_coupon_overuse_orders":        fmt.Sprintf("orders=%d overuse=%d (used_count=%d) -> orders=%d overuse=%d (used_count=%d)", report.Baseline.Scenario2.OrdersWithCouponInDB, report.Baseline.Scenario2.OveruseOrders, report.Baseline.Scenario2.CouponUsedCountInDB, report.Fixed.Scenario2.OrdersWithCouponInDB, report.Fixed.Scenario2.OveruseOrders, report.Fixed.Scenario2.CouponUsedCountInDB),
+			"s3_idor_breaches":                fmt.Sprintf("read=%d pi=%d (2xx=%d/%d) -> read=%d pi=%d (2xx=%d/%d)", report.Baseline.Scenario3.ReadBreaches, report.Baseline.Scenario3.PaymentIntentBreaches, report.Baseline.Scenario3.TotalAllowed2xx, *s3Pairs*2, report.Fixed.Scenario3.ReadBreaches, report.Fixed.Scenario3.PaymentIntentBreaches, report.Fixed.Scenario3.TotalAllowed2xx, *s3Pairs*2),
+			"s4_canceled_reservation_leaks":   fmt.Sprintf("%d/%d (units=%d) -> %d/%d (units=%d)", report.Baseline.Scenario4.LeakedRounds, *s4Rounds, report.Baseline.Scenario4.TotalLeakedReservedQty, report.Fixed.Scenario4.LeakedRounds, *s4Rounds, report.Fixed.Scenario4.TotalLeakedReservedQty),
+		}
+		if err := validateFixedTargetFailFast(report.Fixed, *s1Rounds); err != nil {
+			log.Fatalf("%v", err)
 		}
 		writeReport(*outPath, report)
 	case "all":
@@ -915,7 +1122,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("baseline part1 failed: %v", err)
 		}
-		bS1, b429, bDur, err := runPart2Scenario1(ctx, "baseline_e0e20a5", *baselineURL, *baselineDSN, *webhookSecret, *s1Rounds, *s1DelayMs)
+		bS1, b429, bDur, err := runPart2Scenario1(ctx, "baseline_e0e20a5", *baselineURL, *baselineDSN, *webhookSecret, *s1Rounds, *s1StaggerMs, false)
 		if err != nil {
 			log.Fatalf("baseline part2 failed: %v", err)
 		}
@@ -927,7 +1134,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("fixed part1 failed: %v", err)
 		}
-		fS1, f429, fDur, err := runPart2Scenario1(ctx, "fixed_stage1_phase0", *fixedURL, *fixedDSN, *webhookSecret, *s1Rounds, *s1DelayMs)
+		fS1, f429, fDur, err := runPart2Scenario1(ctx, "fixed_stage1_phase0", *fixedURL, *fixedDSN, *webhookSecret, *s1Rounds, *s1StaggerMs, true)
 		if err != nil {
 			log.Fatalf("fixed part2 failed: %v", err)
 		}
@@ -936,29 +1143,40 @@ func main() {
 		fixRes.DurationMs += fDur
 
 		report = E1Report{
-			ExperimentID: "E1_baseline_vs_fixed",
-			GeneratedAt:  time.Now().UTC().Format(time.RFC3339),
+			ExperimentID:        "E1_baseline_vs_fixed",
+			CodeCommit:          *fixedCommit,
+			BaselineCommit:      *baselineCommit,
+			FixedCommit:         *fixedCommit,
+			GeneratedAt:         time.Now().UTC().Format(time.RFC3339),
+			CommandArgs:         cmdArgs,
+			InvalidObservations: 0,
 			Methodology: Methodology{
 				BlackboxOnly:         true,
+				PostgresImage:        *postgresImage,
+				RedisImage:           *redisImage,
 				RateLimitRequestsEnv: 0,
 				SchemaMigrationTool:  *migrationTool,
 				FakeStripeBase:       "http://" + *fakeStripeAddr,
 				FakeStripeCalls:      fakeStripe.calls.Load(),
-				Scenario1DelayMs:     *s1DelayMs,
+				S1StaggerSchedule:    schedule,
 				Scenario1Rounds:      *s1Rounds,
 				Scenario2Concurrency: *s2Conc,
 				Scenario3Attempts:    *s3Pairs * 2,
 				Scenario4Rounds:      *s4Rounds,
-				Notes:                "Identical black-box HTTP requests and HMAC-SHA256 Stripe webhooks executed against isolated PostgreSQL 16 + Redis containers per target. Honest attribution for e0e20a5: in S1 (100/100 HTTP 500) and S2 (100/100 404/500), the first concurrent WithTransaction call mutates the singleton d.db = tx and permanently wedges the shared *gorm.DB on a finished/aborted tx, causing cascading 500s rather than 100 independent overwrites or coupon overuses.",
+				Notes:                "Identical black-box HTTP requests and pre-signed HMAC-SHA256 Stripe webhooks executed against identical pgvector/pgvector:pg16 + redis:7.4-alpine containers per arm. Baseline per-endpoint HTTP status maps are reported verbatim without merging scenarios.",
 			},
 			Baseline: baseRes,
 			Fixed:    fixRes,
 			Comparison: map[string]any{
 				"s1_overwritten_cancelled_orders": fmt.Sprintf("%d/%d -> %d/%d", baseRes.Scenario1.OverwrittenCancelledCount, *s1Rounds, fixRes.Scenario1.OverwrittenCancelledCount, *s1Rounds),
-				"s2_coupon_overuse_orders":        fmt.Sprintf("%d (used_count=%d) -> %d (used_count=%d)", baseRes.Scenario2.OveruseOrders, baseRes.Scenario2.CouponUsedCountInDB, fixRes.Scenario2.OveruseOrders, fixRes.Scenario2.CouponUsedCountInDB),
-				"s3_idor_allowed_2xx":             fmt.Sprintf("%d/%d -> %d/%d", baseRes.Scenario3.TotalAllowed2xx, *s3Pairs*2, fixRes.Scenario3.TotalAllowed2xx, *s3Pairs*2),
-				"s4_canceled_reservation_leaks":   fmt.Sprintf("%d/%d -> %d/%d", baseRes.Scenario4.LeakedRounds, *s4Rounds, fixRes.Scenario4.LeakedRounds, *s4Rounds),
+				"s1_fixed_bidirectional_split":    fmt.Sprintf("cancel_won=%d (late_refund_queued=%d, missing=%d) / webhook_won=%d (cancel_rejected=%d)", fixRes.Scenario1.CancelledReleasedOKCount, fixRes.Scenario1.LateRefundQueuedOKCount, fixRes.Scenario1.MissingLateRefundRows, fixRes.Scenario1.PaidCommittedOKCount, fixRes.Scenario1.WebhookWonCancelRejected),
+				"s2_coupon_overuse_orders":        fmt.Sprintf("orders=%d overuse=%d (used_count=%d) -> orders=%d overuse=%d (used_count=%d)", baseRes.Scenario2.OrdersWithCouponInDB, baseRes.Scenario2.OveruseOrders, baseRes.Scenario2.CouponUsedCountInDB, fixRes.Scenario2.OrdersWithCouponInDB, fixRes.Scenario2.OveruseOrders, fixRes.Scenario2.CouponUsedCountInDB),
+				"s3_idor_breaches":                fmt.Sprintf("read=%d pi=%d (2xx=%d/%d) -> read=%d pi=%d (2xx=%d/%d)", baseRes.Scenario3.ReadBreaches, baseRes.Scenario3.PaymentIntentBreaches, baseRes.Scenario3.TotalAllowed2xx, *s3Pairs*2, fixRes.Scenario3.ReadBreaches, fixRes.Scenario3.PaymentIntentBreaches, fixRes.Scenario3.TotalAllowed2xx, *s3Pairs*2),
+				"s4_canceled_reservation_leaks":   fmt.Sprintf("%d/%d (units=%d) -> %d/%d (units=%d)", baseRes.Scenario4.LeakedRounds, *s4Rounds, baseRes.Scenario4.TotalLeakedReservedQty, fixRes.Scenario4.LeakedRounds, *s4Rounds, fixRes.Scenario4.TotalLeakedReservedQty),
 			},
+		}
+		if err := validateFixedTargetFailFast(report.Fixed, *s1Rounds); err != nil {
+			log.Fatalf("%v", err)
 		}
 		writeReport(*outPath, report)
 	default:

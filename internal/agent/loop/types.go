@@ -103,6 +103,7 @@ type RunResult struct {
 	PromptTokens     int           `json:"prompt_tokens"`
 	CompletionTokens int           `json:"completion_tokens"`
 	LatencyMS        int64         `json:"latency_ms"`
+	GuardOverheadMS  float64       `json:"guard_overhead_ms,omitempty"`
 	ModelUsed        string        `json:"model_used"`
 	ErrorMessage     string        `json:"error_message,omitempty"`
 	NewMessages      []llm.Message `json:"new_messages"`

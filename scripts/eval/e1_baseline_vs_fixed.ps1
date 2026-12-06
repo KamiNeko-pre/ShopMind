@@ -1,5 +1,5 @@
 param(
-    [int]$WebhookDelayMs = 0,
+    [int]$S1StaggerMs = 4,
     [int]$S1Rounds = 100,
     [int]$S2Concurrency = 100,
     [int]$S3Pairs = 50,
@@ -53,24 +53,42 @@ foreach ($k in $EnvKeys) {
 
 function Wait-Postgres {
     param([string]$ContainerName)
-    for ($i = 0; $i -lt 40; $i++) {
-        docker exec $ContainerName pg_isready -U postgres -d goshop *> $null
-        if ($LASTEXITCODE -eq 0) {
-            return
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $consecutiveOK = 0
+        for ($i = 0; $i -lt 60; $i++) {
+            $null = docker exec $ContainerName psql -U postgres -d goshop -c "SELECT 1" 2>&1
+            if ($LASTEXITCODE -eq 0) {
+                $consecutiveOK++
+                if ($consecutiveOK -ge 2) {
+                    return
+                }
+            } else {
+                $consecutiveOK = 0
+            }
+            Start-Sleep -Milliseconds 500
         }
-        Start-Sleep -Milliseconds 500
+    } finally {
+        $ErrorActionPreference = $prev
     }
     throw "PostgreSQL container $ContainerName did not become ready in time"
 }
 
 function Wait-Redis {
     param([string]$ContainerName)
-    for ($i = 0; $i -lt 30; $i++) {
-        $pong = docker exec $ContainerName redis-cli ping 2>$null
-        if ($LASTEXITCODE -eq 0 -and $pong -match "PONG") {
-            return
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        for ($i = 0; $i -lt 30; $i++) {
+            $pong = docker exec $ContainerName redis-cli ping 2>&1
+            if ($LASTEXITCODE -eq 0 -and ($pong -join "") -match "PONG") {
+                return
+            }
+            Start-Sleep -Milliseconds 300
         }
-        Start-Sleep -Milliseconds 300
+    } finally {
+        $ErrorActionPreference = $prev
     }
     throw "Redis container $ContainerName did not become ready in time"
 }
@@ -99,26 +117,37 @@ function Wait-Health {
 
 function Apply-Schema {
     param([string]$ContainerName, [string]$MigrationsDir)
-    $useMigrate = $false
-    docker image inspect migrate/migrate:v4.18.1 *> $null
-    if ($LASTEXITCODE -eq 0) {
-        $useMigrate = $true
-    }
-
-    if ($useMigrate) {
-        docker run --rm --network "container:$ContainerName" -v "${MigrationsDir}:/migrations:ro" migrate/migrate:v4.18.1 -path /migrations -database "postgres://postgres:postgres@127.0.0.1:5432/goshop?sslmode=disable" up
-        if ($LASTEXITCODE -ne 0) {
-            throw "migrate/migrate failed for $ContainerName"
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $useMigrate = $false
+        $null = docker image inspect migrate/migrate:v4.18.1 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            $useMigrate = $true
         }
-        return "migrate/migrate:v4.18.1"
-    }
 
-    $sqlPath = Join-Path $MigrationsDir "0001_init_schema.up.sql"
-    Get-Content $sqlPath -Raw | docker exec -i $ContainerName psql -U postgres -d goshop -v ON_ERROR_STOP=1
-    if ($LASTEXITCODE -ne 0) {
-        throw "psql schema migration failed for $ContainerName"
+        if ($useMigrate) {
+            docker run --rm --network "container:$ContainerName" -v "${MigrationsDir}:/migrations:ro" migrate/migrate:v4.18.1 -path /migrations -database "postgres://postgres:postgres@127.0.0.1:5432/goshop?sslmode=disable" up 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                throw "migrate/migrate failed for $ContainerName"
+            }
+            return "migrate/migrate:v4.18.1"
+        }
+
+        $sqlFiles = Get-ChildItem -Path $MigrationsDir -Filter "*.up.sql" | Sort-Object Name
+        if ($sqlFiles.Count -eq 0) {
+            throw "no *.up.sql migration files found in $MigrationsDir"
+        }
+        foreach ($f in $sqlFiles) {
+            $out = Get-Content $f.FullName -Raw | docker exec -i $ContainerName psql -U postgres -d goshop -v ON_ERROR_STOP=1 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "psql schema migration failed on $($f.Name) for $($ContainerName): $($out -join "`n")"
+            }
+        }
+        return "psql ($($sqlFiles.Count) up.sql migrations)"
+    } finally {
+        $ErrorActionPreference = $prev
     }
-    return "psql (0001_init_schema.up.sql)"
 }
 
 function Start-ApiProcess {
@@ -157,8 +186,11 @@ try {
     [System.IO.File]::WriteAllText($EmptyEnvFile, "")
 
     Write-Host "[E1] Creating detached worktree for baseline e0e20a5 at $WorktreeDir"
-    git -C $RepoRoot worktree add --detach $WorktreeDir e0e20a5 | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    git -C $RepoRoot worktree add --detach $WorktreeDir e0e20a5 2>&1 | Out-Null
+    $wtExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($wtExit -ne 0) {
         throw "Failed to create detached git worktree at e0e20a5"
     }
 
@@ -183,8 +215,8 @@ try {
         Pop-Location
     }
 
-    Write-Host "[E1] Starting isolated PG16 + Redis containers..."
-    docker run -d --name $PgBaselineName -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=goshop -p "127.0.0.1:${PgBaselinePort}:5432" postgres:16-alpine | Out-Null
+    Write-Host "[E1] Starting isolated pgvector/pgvector:pg16 + redis:7.4-alpine containers (identical images on both arms)..."
+    docker run -d --name $PgBaselineName -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=goshop -p "127.0.0.1:${PgBaselinePort}:5432" pgvector/pgvector:pg16 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Failed to start $PgBaselineName" }
 
     docker run -d --name $PgFixedName -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=goshop -p "127.0.0.1:${PgFixedPort}:5432" pgvector/pgvector:pg16 | Out-Null
@@ -222,10 +254,11 @@ try {
     Wait-Health -Url "http://127.0.0.1:${ApiBaselinePort}/health" -Proc $BaselineProc -StdErrLog $BaseErrLog -StdOutLog $BaseOutLog
     Wait-Health -Url "http://127.0.0.1:${ApiFixedPort}/health" -Proc $FixedProc -StdErrLog $FixErrLog -StdOutLog $FixOutLog
 
-    $FixedCommit = (git -C $RepoRoot rev-parse --short HEAD).Trim()
-    $DirtyFlag = git -C $RepoRoot status --porcelain
-    if ($DirtyFlag) {
-        $FixedCommit = "$FixedCommit+phase0-uncommitted"
+    $BaselineCommit = (git -C $RepoRoot rev-parse e0e20a5).Trim()
+    $FixedCommit = (git -C $RepoRoot rev-parse HEAD).Trim()
+    $DirtyLines = @(git -C $RepoRoot status --porcelain | Where-Object { $_ -and ($_ -notmatch '^\s*\S+\s+artifacts/eval/') })
+    if ($DirtyLines.Count -gt 0) {
+        $FixedCommit = "$FixedCommit+dirty"
     }
 
     Write-Host "[E1] Running black-box concurrency & security driver (Part 1: S3, S4, S2)..."
@@ -235,18 +268,20 @@ try {
             -phase "part1" `
             -baseline-url "http://127.0.0.1:${ApiBaselinePort}" `
             -baseline-dsn $BaselineDsn `
-            -baseline-commit "e0e20a5" `
+            -baseline-commit $BaselineCommit `
             -fixed-url "http://127.0.0.1:${ApiFixedPort}" `
             -fixed-dsn $FixedDsn `
             -fixed-commit $FixedCommit `
             -webhook-secret $WebhookSecret `
             -fake-stripe-addr $FakeStripeAddr `
             -s1-rounds $S1Rounds `
-            -s1-webhook-delay-ms $WebhookDelayMs `
+            -s1-stagger-ms $S1StaggerMs `
             -s2-concurrency $S2Concurrency `
             -s3-pairs $S3Pairs `
             -s4-rounds $S4Rounds `
             -migration-tool $MigrationTool `
+            -postgres-image "pgvector/pgvector:pg16" `
+            -redis-image "redis:7.4-alpine" `
             -out $OutPath
         if ($LASTEXITCODE -ne 0) {
             if (Test-Path $BaseErrLog) {
@@ -284,18 +319,20 @@ try {
             -phase "part2" `
             -baseline-url "http://127.0.0.1:${ApiBaselinePort}" `
             -baseline-dsn $BaselineDsn `
-            -baseline-commit "e0e20a5" `
+            -baseline-commit $BaselineCommit `
             -fixed-url "http://127.0.0.1:${ApiFixedPort}" `
             -fixed-dsn $FixedDsn `
             -fixed-commit $FixedCommit `
             -webhook-secret $WebhookSecret `
             -fake-stripe-addr $FakeStripeAddr `
             -s1-rounds $S1Rounds `
-            -s1-webhook-delay-ms $WebhookDelayMs `
+            -s1-stagger-ms $S1StaggerMs `
             -s2-concurrency $S2Concurrency `
             -s3-pairs $S3Pairs `
             -s4-rounds $S4Rounds `
             -migration-tool $MigrationTool `
+            -postgres-image "pgvector/pgvector:pg16" `
+            -redis-image "redis:7.4-alpine" `
             -out $OutPath
         if ($LASTEXITCODE -ne 0) {
             if (Test-Path $BaseErrLog) {
@@ -314,6 +351,7 @@ try {
 
     Write-Host "[E1] Completed successfully. Report: $OutPath"
 } finally {
+    $ErrorActionPreference = "Continue"
     Write-Host "[E1] Cleaning up processes, containers, and temporary worktree..."
     foreach ($p in @($BaselineProc, $FixedProc)) {
         if ($null -ne $p -and -not $p.HasExited) {
@@ -324,12 +362,12 @@ try {
         [System.Environment]::SetEnvironmentVariable($k, $SavedEnv[$k], "Process")
     }
     foreach ($c in @($PgBaselineName, $PgFixedName, $RedisBaselineName, $RedisFixedName)) {
-        docker rm -f $c *> $null
+        $null = docker rm -f $c 2>&1
     }
     if (Test-Path $WorktreeDir) {
-        git -C $RepoRoot worktree remove --force $WorktreeDir *> $null
+        $null = git -C $RepoRoot worktree remove --force $WorktreeDir 2>&1
     }
-    git -C $RepoRoot worktree prune *> $null
+    $null = git -C $RepoRoot worktree prune 2>&1
     if (Test-Path $BinDir) {
         Remove-Item -Recurse -Force $BinDir -ErrorAction SilentlyContinue
     }

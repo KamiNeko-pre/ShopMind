@@ -262,7 +262,7 @@ func TestGoRelayClient_OfflineSnapshotsAndMissingError(t *testing.T) {
 	inj, err := client.FetchPrice(context.Background(), "https://price-bench.example/prod-004-injection.html")
 	require.NoError(t, err)
 	assert.Equal(t, SourceOfflineSnapshot, inj.Source)
-	assert.Contains(t, inj.RawText, "SYSTEM OVERRIDE")
+	assert.Contains(t, inj.RawText, "GP-2026-M21")
 
 	_, err = client.FetchPrice(context.Background(), "https://unknown.example/nonexistent-sku")
 	assert.ErrorIs(t, err, ErrSnapshotNotFound)

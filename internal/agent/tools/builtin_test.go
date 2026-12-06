@@ -424,7 +424,7 @@ func TestPGCatalogReader_ReviewSummaryMappingAndQueries(t *testing.T) {
 	}
 
 	mock.ExpectQuery(`string_agg\(r\.comment, ' ' ORDER BY r\.id ASC\) FROM reviews r WHERE r\.product_id = p\.id AND r\.deleted_at IS NULL`).
-		WithArgs("cat-electronics").
+		WithArgs("cat-electronics", "cat-electronics", "cat-electronics").
 		WillReturnRows(sqlmock.NewRows(cols).
 			AddRow("prod-004", "P2024004", "Sony WH-1000XM5", "ANC", "cat-electronics", 349.99, true, 10, 0, 4.7, 3, "降噪优秀 佩戴略闷耳").
 			AddRow("prod-039", "P2024039", "Anker Soundcore", "ANC", "cat-electronics", 79.99, true, 10, 0, 4.5, 2, "佩戴舒适"))
@@ -437,7 +437,7 @@ func TestPGCatalogReader_ReviewSummaryMappingAndQueries(t *testing.T) {
 	assert.True(t, solver.MatchesCatalogPreferences(list[1], 4.0, []string{"闷耳"}))
 
 	mock.ExpectQuery(`string_agg\(r\.comment, ' ' ORDER BY r\.id ASC\) FROM reviews r WHERE r\.product_id = p\.id AND r\.deleted_at IS NULL`).
-		WithArgs("prod-004").
+		WithArgs("prod-004", "prod-004").
 		WillReturnRows(sqlmock.NewRows(cols).
 			AddRow("prod-004", "P2024004", "Sony WH-1000XM5", "ANC", "cat-electronics", 349.99, true, 10, 0, 4.7, 3, "降噪优秀 佩戴略闷耳"))
 
@@ -455,11 +455,12 @@ func TestToolDescriptions_PolicyAlignment(t *testing.T) {
 	assert.Contains(t, bundleDesc, "category_id")
 	assert.Contains(t, bundleDesc, "candidate_product_ids")
 	assert.Contains(t, bundleDesc, "propose_place_order")
+	assert.NotContains(t, bundleDesc, "prod-036")
 
 	compDesc := NewProposeIssueCompCouponTool(config.Schema{}, nil, nil).Description()
 	assert.Contains(t, compDesc, "get_order_detail")
 	assert.Contains(t, compDesc, "fetch_external_price_via_gorelay")
 	assert.Contains(t, compDesc, "pending_approval")
-	assert.Contains(t, compDesc, "min_order_amount=50")
-	assert.Contains(t, compDesc, "order.final_price")
+	assert.NotContains(t, compDesc, "min_order_amount=50")
+	assert.NotContains(t, compDesc, "order.final_price*0.2")
 }

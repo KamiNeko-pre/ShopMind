@@ -77,7 +77,7 @@ func createOrderWithDB(ctx context.Context, db dbs.Database, order *model.Order,
 func (r *orderRepo) GetOrderByID(ctx context.Context, id string, preload bool) (*model.Order, error) {
 	var order model.Order
 	opts := []dbs.FindOption{
-		dbs.WithQuery(dbs.NewQuery("id = ?", id)),
+		dbs.WithQuery(dbs.NewQuery("id = ? OR code = ?", id, id)),
 	}
 	if preload {
 		opts = append(opts, dbs.WithPreload([]string{"Lines", "Lines.Product", "Refund"}))

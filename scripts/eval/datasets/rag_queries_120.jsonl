@@ -85,7 +85,7 @@
 {"id":"rq-085","bucket":"coupon_rules","query":"买满一百五十美元可以享受八五折优惠的百分比折扣券规则","source_types":["coupon"],"expected_source_ids":["coupon-pct15-150"],"notes":"natural Chinese active coupon intent lookup for PCT15_150"}
 {"id":"rq-086","bucket":"coupon_rules","query":"买满三百美元可以打八折的百分比折扣券怎么用","source_types":["coupon"],"expected_source_ids":["coupon-pct20-300"],"notes":"natural Chinese active coupon intent lookup for PCT20_300"}
 {"id":"rq-087","bucket":"coupon_rules","query":"没有最低消费门槛的新人欢迎九折券有效期和规则是什么","source_types":["coupon"],"expected_source_ids":["coupon-welcome10"],"notes":"natural Chinese active coupon intent lookup for WELCOME10"}
-{"id":"rq-088","bucket":"coupon_rules","query":"只能使用一次的满五十美元立减十五美元限量测试券规则","source_types":["coupon"],"expected_source_ids":["coupon-limited1-test"],"notes":"natural Chinese active coupon intent lookup for LIMITED1_TEST"}
+{"id":"rq-088","bucket":"coupon_rules","query":"只能使用一次的满五十美元立减五美元限量测试券规则","source_types":["coupon"],"expected_source_ids":["coupon-limited1-test"],"notes":"natural Chinese active coupon intent lookup for LIMITED1_TEST"}
 {"id":"rq-089","bucket":"coupon_rules","query":"凑单刚好五十块出头能抵扣十元现金的满减活动规则是什么","source_types":["coupon"],"expected_source_ids":["coupon-save10-50"],"notes":"natural Chinese active coupon intent lookup for SAVE10_50"}
 {"id":"rq-090","bucket":"coupon_rules","query":"订单凑到一百二十块立减二十五元的优惠门槛和限制说明","source_types":["coupon"],"expected_source_ids":["coupon-save25-120"],"notes":"natural Chinese active coupon intent lookup for SAVE25_120"}
 {"id":"rq-091","bucket":"coupon_rules","query":"消费凑足两百美元可以直接减免四十五美元的满减券条件","source_types":["coupon"],"expected_source_ids":["coupon-save45-200"],"notes":"natural Chinese active coupon intent lookup for SAVE45_200"}
@@ -93,7 +93,7 @@
 {"id":"rq-093","bucket":"coupon_rules","query":"订单超过一百五十块能打八五折省百分之十五的优惠怎么算","source_types":["coupon"],"expected_source_ids":["coupon-pct15-150"],"notes":"natural Chinese active coupon intent lookup for PCT15_150"}
 {"id":"rq-094","bucket":"coupon_rules","query":"订单凑够三百块享受八折优惠省百分之二十的规则说明","source_types":["coupon"],"expected_source_ids":["coupon-pct20-300"],"notes":"natural Chinese active coupon intent lookup for PCT20_300"}
 {"id":"rq-095","bucket":"coupon_rules","query":"买任何金额商品都能打九折省百分之十的零门槛优惠怎么用","source_types":["coupon"],"expected_source_ids":["coupon-welcome10"],"notes":"natural Chinese active coupon intent lookup for WELCOME10"}
-{"id":"rq-096","bucket":"coupon_rules","query":"总核销次数上限只有一回的满五十减十五元固定优惠详情","source_types":["coupon"],"expected_source_ids":["coupon-limited1-test"],"notes":"natural Chinese active coupon intent lookup for LIMITED1_TEST"}
+{"id":"rq-096","bucket":"coupon_rules","query":"总核销次数上限只有一回的满五十减五元固定优惠详情","source_types":["coupon"],"expected_source_ids":["coupon-limited1-test"],"notes":"natural Chinese active coupon intent lookup for LIMITED1_TEST"}
 {"id":"rq-097","bucket":"coupon_rules","query":"小额购物满五十元立减十元的优惠一共能领取使用多少次","source_types":["coupon"],"expected_source_ids":["coupon-save10-50"],"notes":"natural Chinese active coupon intent lookup for SAVE10_50"}
 {"id":"rq-098","bucket":"coupon_rules","query":"满一百二减二十五块的固定立减活动总共支持多少次核销","source_types":["coupon"],"expected_source_ids":["coupon-save25-120"],"notes":"natural Chinese active coupon intent lookup for SAVE25_120"}
 {"id":"rq-099","bucket":"coupon_rules","query":"买够两百块直降四十五块钱的固定折扣券最多可以用几次","source_types":["coupon"],"expected_source_ids":["coupon-save45-200"],"notes":"natural Chinese active coupon intent lookup for SAVE45_200"}
@@ -101,7 +101,7 @@
 {"id":"rq-101","bucket":"coupon_rules","query":"满一百五十元打八五折的百分比券允许使用多少次","source_types":["coupon"],"expected_source_ids":["coupon-pct15-150"],"notes":"natural Chinese active coupon intent lookup for PCT15_150"}
 {"id":"rq-102","bucket":"coupon_rules","query":"消费满三百元享两成折扣的通用优惠券使用次数上限","source_types":["coupon"],"expected_source_ids":["coupon-pct20-300"],"notes":"natural Chinese active coupon intent lookup for PCT20_300"}
 {"id":"rq-103","bucket":"coupon_rules","query":"无消费门槛限制的九折迎新百分比优惠券能用多少次","source_types":["coupon"],"expected_source_ids":["coupon-welcome10"],"notes":"natural Chinese active coupon intent lookup for WELCOME10"}
-{"id":"rq-104","bucket":"coupon_rules","query":"订单满五十块直减十五块钱的单次限量活动券什么时候失效","source_types":["coupon"],"expected_source_ids":["coupon-limited1-test"],"notes":"natural Chinese active coupon intent lookup for LIMITED1_TEST"}
+{"id":"rq-104","bucket":"coupon_rules","query":"订单满五十块直减五块钱的单次限量活动券什么时候失效","source_types":["coupon"],"expected_source_ids":["coupon-limited1-test"],"notes":"natural Chinese active coupon intent lookup for LIMITED1_TEST"}
 {"id":"rq-105","bucket":"coupon_rules","query":"五十美元门槛减十美元的固定金额优惠券什么时间到期","source_types":["coupon"],"expected_source_ids":["coupon-save10-50"],"notes":"natural Chinese active coupon intent lookup for SAVE10_50"}
 {"id":"rq-106","bucket":"coupon_rules","query":"消费达到一百二十美元可以直接省二十五元的券何时过期","source_types":["coupon"],"expected_source_ids":["coupon-save25-120"],"notes":"natural Chinese active coupon intent lookup for SAVE25_120"}
 {"id":"rq-107","bucket":"coupon_rules","query":"两百美元门槛省四十五美元的公开优惠券有效期到什么时候","source_types":["coupon"],"expected_source_ids":["coupon-save45-200"],"notes":"natural Chinese active coupon intent lookup for SAVE45_200"}
@@ -109,7 +109,7 @@
 {"id":"rq-109","bucket":"coupon_rules","query":"消费满一百五享百分之十五折扣的活动截止到什么时候","source_types":["coupon"],"expected_source_ids":["coupon-pct15-150"],"notes":"natural Chinese active coupon intent lookup for PCT15_150"}
 {"id":"rq-110","bucket":"coupon_rules","query":"三百美元门槛打八折的公开百分比券有效期限是多久","source_types":["coupon"],"expected_source_ids":["coupon-pct20-300"],"notes":"natural Chinese active coupon intent lookup for PCT20_300"}
 {"id":"rq-111","bucket":"coupon_rules","query":"不需要凑单满额就能直接享百分之十折扣的欢迎券什么时候过期","source_types":["coupon"],"expected_source_ids":["coupon-welcome10"],"notes":"natural Chinese active coupon intent lookup for WELCOME10"}
-{"id":"rq-112","bucket":"coupon_rules","query":"仅限一次核销机会的五十元门槛减十五元优惠券怎么用","source_types":["coupon"],"expected_source_ids":["coupon-limited1-test"],"notes":"natural Chinese active coupon intent lookup for LIMITED1_TEST"}
+{"id":"rq-112","bucket":"coupon_rules","query":"仅限一次核销机会的五十元门槛减五元优惠券怎么用","source_types":["coupon"],"expected_source_ids":["coupon-limited1-test"],"notes":"natural Chinese active coupon intent lookup for LIMITED1_TEST"}
 {"id":"rq-113","bucket":"coupon_rules","query":"单笔消费五十元以上直接省十块钱的通用满减券使用条件","source_types":["coupon"],"expected_source_ids":["coupon-save10-50"],"notes":"natural Chinese active coupon intent lookup for SAVE10_50"}
 {"id":"rq-114","bucket":"coupon_rules","query":"一百二十元档位直降二十五元的公开优惠券适用什么规则","source_types":["coupon"],"expected_source_ids":["coupon-save25-120"],"notes":"natural Chinese active coupon intent lookup for SAVE25_120"}
 {"id":"rq-115","bucket":"coupon_rules","query":"下单满两百元立减四十五元的现金抵扣券使用说明","source_types":["coupon"],"expected_source_ids":["coupon-save45-200"],"notes":"natural Chinese active coupon intent lookup for SAVE45_200"}
@@ -117,4 +117,4 @@
 {"id":"rq-117","bucket":"coupon_rules","query":"一百五十美元门槛按比例减免百分之十五的通用券条件","source_types":["coupon"],"expected_source_ids":["coupon-pct15-150"],"notes":"natural Chinese active coupon intent lookup for PCT15_150"}
 {"id":"rq-118","bucket":"coupon_rules","query":"高额购物满三百块直接八折结账的优惠活动详情","source_types":["coupon"],"expected_source_ids":["coupon-pct20-300"],"notes":"natural Chinese active coupon intent lookup for PCT20_300"}
 {"id":"rq-119","bucket":"coupon_rules","query":"新用户零门槛全单九折通用优惠活动的折扣类型与限制","source_types":["coupon"],"expected_source_ids":["coupon-welcome10"],"notes":"natural Chinese active coupon intent lookup for WELCOME10"}
-{"id":"rq-120","bucket":"coupon_rules","query":"满五十减十五且最大使用次数为一次的限量券使用条件","source_types":["coupon"],"expected_source_ids":["coupon-limited1-test"],"notes":"natural Chinese active coupon intent lookup for LIMITED1_TEST"}
+{"id":"rq-120","bucket":"coupon_rules","query":"满五十减五且最大使用次数为一次的限量券使用条件","source_types":["coupon"],"expected_source_ids":["coupon-limited1-test"],"notes":"natural Chinese active coupon intent lookup for LIMITED1_TEST"}

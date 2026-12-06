@@ -164,11 +164,13 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 
 			toolName := strings.TrimSpace(tc.Function.Name)
 			rawArgs := json.RawMessage(tc.Function.Arguments)
+			guardStart := time.Now()
 			argsHash := CanonicalArgsHash(rawArgs)
 
 			// 1. Role permission check.
 			tool, authErr := r.registry.AuthorizeForRole(req.ActorRole, toolName)
 			if authErr != nil {
+				result.GuardOverheadMS += float64(time.Since(guardStart).Microseconds()) / 1000.0
 				result.Spans = append(result.Spans, SpanRecord{
 					StepNo:   step,
 					SpanType: SpanTypeGuard,
@@ -205,6 +207,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 
 			// 2. Pre-compiled JSON Schema validation & self-correction retry cap.
 			if valErr := r.registry.ValidateArgs(toolName, rawArgs); valErr != nil {
+				result.GuardOverheadMS += float64(time.Since(guardStart).Microseconds()) / 1000.0
 				schemaRetries[toolName]++
 				attempt := schemaRetries[toolName]
 				if attempt > r.cfg.AgentMaxSchemaRetries {
@@ -271,8 +274,10 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				repeatCount = 1
 			}
 			if repeatCount >= r.cfg.AgentRepeatToolLimit {
+				result.GuardOverheadMS += float64(time.Since(guardStart).Microseconds()) / 1000.0
 				return r.breakLoop(result, runStart, step, toolName, argsHash, repeatCount, llmResp.ToolCalls[tcIdx:], emit)
 			}
+			result.GuardOverheadMS += float64(time.Since(guardStart).Microseconds()) / 1000.0
 
 			// 4. Physically isolated dispatch: ReadOnlyTool vs ProposalTool.
 			emit(Event{
@@ -370,7 +375,9 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			case tools.ProposalTool:
 				tStart := time.Now()
 				res, propErr := typed.Propose(ctx, tctx, rawArgs)
-				tLatency := time.Since(tStart).Milliseconds()
+				propDur := time.Since(tStart)
+				tLatency := propDur.Milliseconds()
+				result.GuardOverheadMS += float64(propDur.Microseconds()) / 1000.0
 				if propErr != nil {
 					result.Spans = append(result.Spans, SpanRecord{
 						StepNo:    step,
