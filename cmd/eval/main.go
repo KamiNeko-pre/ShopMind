@@ -17,6 +17,7 @@ func main() {
 		runs        int
 		concurrency int
 		workers     int
+		scaleRows   int
 		mode        string
 		datasetsDir string
 		outDir      string
@@ -25,10 +26,11 @@ func main() {
 		replayAddr  string
 	)
 
-	flag.StringVar(&suite, "suite", "e7-concurrency", "Evaluation suite: e3-dev | e3-holdout | e4-stratified | e5-injection | e6-rag-ablation | e7-concurrency | gorelay-check | all")
+	flag.StringVar(&suite, "suite", "e7-concurrency", "Evaluation suite: e3-dev | e3-holdout | e4-stratified | e5-injection | e6-rag-ablation | e6-scale-50k | e7-concurrency | gorelay-check | all")
 	flag.IntVar(&runs, "runs", eval.DefaultStratifiedRun, "Number of repetitions for e4-stratified")
 	flag.IntVar(&concurrency, "c", eval.DefaultConcurrency, "Concurrency level for e7-concurrency")
 	flag.IntVar(&workers, "workers", eval.DefaultWorkers, "Number of isolated PG schema workers for parallel evaluation")
+	flag.IntVar(&scaleRows, "scale-rows", eval.DefaultScaleRows, "Target knowledge_chunks rows for e6-scale-50k")
 	flag.StringVar(&mode, "mode", eval.ModeAuto, "Execution mode: auto | live | mock")
 	flag.StringVar(&datasetsDir, "datasets", eval.DefaultDatasetsDir, "Directory containing JSONL datasets")
 	flag.StringVar(&outDir, "out", eval.DefaultArtifactsDir, "Output directory for evaluation artifacts")
@@ -75,6 +77,8 @@ func main() {
 		runOrder = []string{"e5-injection"}
 	case "e6-rag-ablation":
 		runOrder = []string{"e6-rag-ablation"}
+	case "e6-scale-50k":
+		runOrder = []string{"e6-scale-50k"}
 	case "e7-concurrency":
 		runOrder = []string{"e7-concurrency"}
 	case "gorelay-check":
@@ -118,6 +122,12 @@ func main() {
 				fatalf("e6-rag-ablation failed: %v", err)
 			}
 			summary["e6_rag_ablation"] = rep
+		case "e6-scale-50k":
+			rep, err := eval.RunE6Scale(ctx, cfg, scaleRows)
+			if err != nil {
+				fatalf("e6-scale-50k failed: %v", err)
+			}
+			summary["e6_scale_50k"] = rep
 		case "e7-concurrency":
 			rep, err := eval.RunE7(ctx, cfg)
 			if err != nil {

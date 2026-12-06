@@ -574,3 +574,61 @@ func vec1Value(v []float32) float32 {
 	}
 	return v[0]
 }
+
+func TestStreamChat_InlineSSEError_TriggersFailover(t *testing.T) {
+	var primaryCalls, fallbackCalls atomic.Int32
+
+	primarySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		primaryCalls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[],\"error\":{\"code\":\"TRANSPORT\",\"status\":502,\"message\":\"upstream fetch failed\"}}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer primarySrv.Close()
+
+	fallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackCalls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, "data: {\"model\":\"backup-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"recovered-from-inline-502\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"model\":\"backup-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":3,\"total_tokens\":8}}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer fallbackSrv.Close()
+
+	client := NewClient(ClientConfig{
+		Primary: ProviderConfig{
+			BaseURL: primarySrv.URL,
+			APIKey:  "sk-primary",
+			Model:   "primary-model",
+		},
+		Fallback: ProviderConfig{
+			BaseURL: fallbackSrv.URL,
+			APIKey:  "sk-fallback",
+			Model:   "backup-model",
+		},
+		RequestTimeout:        2 * time.Second,
+		MaxRetriesPerProvider: 1,
+		RetryBaseDelay:        5 * time.Millisecond,
+	})
+	defer client.CloseIdleConnections()
+
+	ch, err := client.StreamChat(context.Background(), ChatRequest{
+		Messages: []Message{{Role: RoleUser, Content: "ping"}},
+	})
+	require.NoError(t, err)
+
+	var events []StreamEvent
+	for ev := range ch {
+		events = append(events, ev)
+	}
+	require.Len(t, events, 2)
+	assert.Equal(t, StreamEventDelta, events[0].Type)
+	assert.Equal(t, "recovered-from-inline-502", events[0].Delta)
+	assert.True(t, events[0].FailoverUsed)
+	assert.Equal(t, StreamEventDone, events[1].Type)
+	assert.Equal(t, ProviderFallback, events[1].UsedProvider)
+	assert.Equal(t, int32(2), primaryCalls.Load())
+	assert.Equal(t, int32(1), fallbackCalls.Load())
+}

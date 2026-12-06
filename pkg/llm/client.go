@@ -134,6 +134,13 @@ type chatCompletionResponseBody struct {
 	Usage *Usage `json:"usage"`
 }
 
+type streamInlineError struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Code    any    `json:"code"`
+	Status  int    `json:"status"`
+}
+
 type chatStreamChunk struct {
 	Model   string `json:"model"`
 	Choices []struct {
@@ -145,7 +152,8 @@ type chatStreamChunk struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage *Usage `json:"usage"`
+	Usage *Usage             `json:"usage"`
+	Error *streamInlineError `json:"error,omitempty"`
 }
 
 // CompleteChat executes a non-streaming chat completion with stateless primary->fallback failover.
@@ -421,6 +429,23 @@ func (c *Client) streamSingleAttempt(
 					var chunk chatStreamChunk
 					if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 						return false, fmt.Errorf("decode sse chunk: %w", err)
+					}
+					if chunk.Error != nil {
+						statusCode := chunk.Error.Status
+						if statusCode < 400 {
+							statusCode = http.StatusBadGateway
+						}
+						codeStr := ""
+						if chunk.Error.Code != nil {
+							codeStr = fmt.Sprint(chunk.Error.Code)
+						}
+						return false, &ProviderError{
+							Provider:   attempt.provider.Name,
+							StatusCode: statusCode,
+							Type:       chunk.Error.Type,
+							Code:       codeStr,
+							Message:    chunk.Error.Message,
+						}
 					}
 					if chunk.Model != "" {
 						streamModel = chunk.Model
