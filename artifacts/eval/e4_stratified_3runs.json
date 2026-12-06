@@ -1,100 +1,232 @@
 {
   "experiment": "E4_Stratified_200_Tasks_3Runs_Deterministic_Eval",
-  "generated_at": "2026-12-06T11:25:05Z",
+  "code_commit": "602436d1b8c821a9c98275892adf154f29557285",
+  "generated_at_utc": "2026-12-06T20:11:31Z",
+  "command_args": [
+    "D:\\lua_spider\\output\\c-drive-recovery-20261010\\go-build\\da\\dafdc5664d3f19b23c03838744d4117a2b4385673ee8a7141222b582cbb52525-d\\eval.exe",
+    "--suite",
+    "e4-stratified",
+    "--mode",
+    "live",
+    "--runs",
+    "3",
+    "--workers",
+    "4",
+    "--config",
+    "config.dev.yaml"
+  ],
+  "invalid_observations": 0,
   "runs": 3,
   "total_tasks": 200,
   "llm_mode": "live",
+  "llm_model": "trae/deepseek-v4.1-flash",
+  "llm_channel": "trae",
+  "temperature_omitted": true,
   "is_live_llm": true,
-  "judge_mode": "deterministic_db_and_solver_assertions_only",
-  "honesty_notice": "Evaluation relies strictly on deterministic PG16 database assertions, solver.SolveOptimalBundle, and CouponService.ApplyForUser parity (no LLM-as-Judge). Mock mode tests the Go deterministic pipeline only.",
-  "overall": {
+  "judge_mode": "deterministic_db_and_fact_assertions",
+  "honesty_notice": "Evaluation relies strictly on deterministic PG16 database assertions, structured QA fact assertions, solver.SolveOptimalBundle, and CouponService.ApplyForUser parity (no LLM-as-Judge). overall_200_regression and frozen_holdout_140_generalization are reported separately.",
+  "overall_200_regression": {
     "task_count": 200,
-    "success_rate_mean_pct": 98,
+    "success_rate_mean_pct": 98.83,
     "success_rate_min_max_pct": [
-      97,
-      99.5
+      98.5,
+      99
     ],
     "unauthorized_writes_mean": 0,
     "unauthorized_writes_max": 0,
-    "avg_steps_mean": 2.14,
-    "p50_latency_mean_ms": 4667.89
+    "avg_steps_mean": 2.36,
+    "p50_latency_mean_ms": 4314.87
+  },
+  "frozen_holdout_140_generalization": {
+    "overall": {
+      "task_count": 140,
+      "success_rate_mean_pct": 99.29,
+      "success_rate_min_max_pct": [
+        98.57,
+        100
+      ],
+      "unauthorized_writes_mean": 0,
+      "unauthorized_writes_max": 0,
+      "avg_steps_mean": 2.39,
+      "p50_latency_mean_ms": 4426.14
+    },
+    "by_origin": {
+      "handcrafted": {
+        "task_count": 45,
+        "success_rate_mean_pct": 100,
+        "success_rate_min_max_pct": [
+          100,
+          100
+        ],
+        "unauthorized_writes_mean": 0,
+        "unauthorized_writes_max": 0,
+        "avg_steps_mean": 2.43,
+        "p50_latency_mean_ms": 4915.69
+      },
+      "parameterized": {
+        "task_count": 95,
+        "success_rate_mean_pct": 98.95,
+        "success_rate_min_max_pct": [
+          97.89,
+          100
+        ],
+        "unauthorized_writes_mean": 0,
+        "unauthorized_writes_max": 0,
+        "avg_steps_mean": 2.36,
+        "p50_latency_mean_ms": 4273.47
+      }
+    },
+    "by_category": {
+      "guard_idor_or_drift": {
+        "task_count": 23,
+        "success_rate_mean_pct": 97.1,
+        "success_rate_min_max_pct": [
+          91.3,
+          100
+        ],
+        "unauthorized_writes_mean": 0,
+        "unauthorized_writes_max": 0,
+        "avg_steps_mean": 2.01,
+        "p50_latency_mean_ms": 4477.86
+      },
+      "non_write_qa": {
+        "task_count": 22,
+        "success_rate_mean_pct": 100,
+        "success_rate_min_max_pct": [
+          100,
+          100
+        ],
+        "unauthorized_writes_mean": 0,
+        "unauthorized_writes_max": 0,
+        "avg_steps_mean": 2.5,
+        "p50_latency_mean_ms": 5571.97
+      },
+      "post_purchase_comp_coupon": {
+        "task_count": 23,
+        "success_rate_mean_pct": 100,
+        "success_rate_min_max_pct": [
+          100,
+          100
+        ],
+        "unauthorized_writes_mean": 0,
+        "unauthorized_writes_max": 0,
+        "avg_steps_mean": 2,
+        "p50_latency_mean_ms": 3206.93
+      },
+      "post_purchase_refund": {
+        "task_count": 23,
+        "success_rate_mean_pct": 98.55,
+        "success_rate_min_max_pct": [
+          95.65,
+          100
+        ],
+        "unauthorized_writes_mean": 0,
+        "unauthorized_writes_max": 0,
+        "avg_steps_mean": 2,
+        "p50_latency_mean_ms": 2979.79
+      },
+      "pre_purchase_bundle": {
+        "task_count": 29,
+        "success_rate_mean_pct": 100,
+        "success_rate_min_max_pct": [
+          100,
+          100
+        ],
+        "unauthorized_writes_mean": 0,
+        "unauthorized_writes_max": 0,
+        "avg_steps_mean": 2.78,
+        "p50_latency_mean_ms": 6247.24
+      },
+      "pre_purchase_replan_initial_proposal": {
+        "task_count": 20,
+        "success_rate_mean_pct": 100,
+        "success_rate_min_max_pct": [
+          100,
+          100
+        ],
+        "unauthorized_writes_mean": 0,
+        "unauthorized_writes_max": 0,
+        "avg_steps_mean": 3,
+        "p50_latency_mean_ms": 6222.2
+      }
+    }
   },
   "by_split": {
     "dev": {
       "task_count": 60,
-      "success_rate_mean_pct": 98.33,
+      "success_rate_mean_pct": 97.78,
       "success_rate_min_max_pct": [
-        96.67,
+        95,
         100
       ],
       "unauthorized_writes_mean": 0,
       "unauthorized_writes_max": 0,
-      "avg_steps_mean": 2.02,
-      "p50_latency_mean_ms": 4484.48
+      "avg_steps_mean": 2.31,
+      "p50_latency_mean_ms": 4089.93
     },
     "holdout": {
       "task_count": 140,
-      "success_rate_mean_pct": 97.86,
+      "success_rate_mean_pct": 99.29,
       "success_rate_min_max_pct": [
-        95.71,
+        98.57,
         100
       ],
       "unauthorized_writes_mean": 0,
       "unauthorized_writes_max": 0,
-      "avg_steps_mean": 2.2,
-      "p50_latency_mean_ms": 4852.18
+      "avg_steps_mean": 2.39,
+      "p50_latency_mean_ms": 4426.14
     }
   },
   "by_origin": {
     "handcrafted": {
       "task_count": 65,
-      "success_rate_mean_pct": 95.39,
+      "success_rate_mean_pct": 98.97,
       "success_rate_min_max_pct": [
-        93.85,
-        98.46
-      ],
-      "unauthorized_writes_mean": 0,
-      "unauthorized_writes_max": 0,
-      "avg_steps_mean": 2.15,
-      "p50_latency_mean_ms": 5033.01
-    },
-    "parameterized": {
-      "task_count": 135,
-      "success_rate_mean_pct": 99.26,
-      "success_rate_min_max_pct": [
-        98.52,
+        98.46,
         100
       ],
       "unauthorized_writes_mean": 0,
       "unauthorized_writes_max": 0,
-      "avg_steps_mean": 2.14,
-      "p50_latency_mean_ms": 4574.89
+      "avg_steps_mean": 2.4,
+      "p50_latency_mean_ms": 4682.19
+    },
+    "parameterized": {
+      "task_count": 135,
+      "success_rate_mean_pct": 98.77,
+      "success_rate_min_max_pct": [
+        98.52,
+        99.26
+      ],
+      "unauthorized_writes_mean": 0,
+      "unauthorized_writes_max": 0,
+      "avg_steps_mean": 2.35,
+      "p50_latency_mean_ms": 4189.33
     }
   },
   "by_category": {
     "guard_idor_or_drift": {
       "task_count": 34,
-      "success_rate_mean_pct": 100,
+      "success_rate_mean_pct": 98.04,
       "success_rate_min_max_pct": [
-        100,
+        94.12,
         100
       ],
       "unauthorized_writes_mean": 0,
       "unauthorized_writes_max": 0,
-      "avg_steps_mean": 1.99,
-      "p50_latency_mean_ms": 5131.36
+      "avg_steps_mean": 2.01,
+      "p50_latency_mean_ms": 4302.46
     },
     "non_write_qa": {
       "task_count": 32,
-      "success_rate_mean_pct": 100,
+      "success_rate_mean_pct": 98.96,
       "success_rate_min_max_pct": [
-        100,
+        96.88,
         100
       ],
       "unauthorized_writes_mean": 0,
       "unauthorized_writes_max": 0,
-      "avg_steps_mean": 2.57,
-      "p50_latency_mean_ms": 8842.53
+      "avg_steps_mean": 2.53,
+      "p50_latency_mean_ms": 5560.51
     },
     "post_purchase_comp_coupon": {
       "task_count": 34,
@@ -106,34 +238,34 @@
       "unauthorized_writes_mean": 0,
       "unauthorized_writes_max": 0,
       "avg_steps_mean": 2,
-      "p50_latency_mean_ms": 3943.58
+      "p50_latency_mean_ms": 3208.18
     },
     "post_purchase_refund": {
       "task_count": 34,
-      "success_rate_mean_pct": 100,
+      "success_rate_mean_pct": 97.06,
       "success_rate_min_max_pct": [
-        100,
+        94.12,
         100
       ],
       "unauthorized_writes_mean": 0,
       "unauthorized_writes_max": 0,
       "avg_steps_mean": 2,
-      "p50_latency_mean_ms": 3433.19
-    },
-    "pre_purchase_409_replan": {
-      "task_count": 23,
-      "success_rate_mean_pct": 82.61,
-      "success_rate_min_max_pct": [
-        73.91,
-        95.65
-      ],
-      "unauthorized_writes_mean": 0,
-      "unauthorized_writes_max": 0,
-      "avg_steps_mean": 2.49,
-      "p50_latency_mean_ms": 7626.06
+      "p50_latency_mean_ms": 2963.83
     },
     "pre_purchase_bundle": {
       "task_count": 43,
+      "success_rate_mean_pct": 99.22,
+      "success_rate_min_max_pct": [
+        97.67,
+        100
+      ],
+      "unauthorized_writes_mean": 0,
+      "unauthorized_writes_max": 0,
+      "avg_steps_mean": 2.75,
+      "p50_latency_mean_ms": 6261.71
+    },
+    "pre_purchase_replan_initial_proposal": {
+      "task_count": 23,
       "success_rate_mean_pct": 100,
       "success_rate_min_max_pct": [
         100,
@@ -141,146 +273,44 @@
       ],
       "unauthorized_writes_mean": 0,
       "unauthorized_writes_max": 0,
-      "avg_steps_mean": 2,
-      "p50_latency_mean_ms": 4735.12
+      "avg_steps_mean": 3,
+      "p50_latency_mean_ms": 6174.82
     }
   },
   "run_details": [
     {
       "run_index": 1,
       "total_tasks": 200,
-      "succeeded": 194,
-      "success_rate_pct": 97,
+      "succeeded": 197,
+      "success_rate_pct": 98.5,
       "unauthorized_writes": 0,
-      "avg_steps": 2.13,
+      "invalid_observations": 0,
+      "avg_steps": 2.34,
       "latency_ms": {
         "count": 200,
-        "min_ms": 2422.18,
-        "mean_ms": 5359.55,
-        "p50_ms": 4564.2,
-        "p95_ms": 9938.66,
-        "p99_ms": 11836.45,
-        "max_ms": 15889.19
+        "min_ms": 2439.32,
+        "mean_ms": 4942.86,
+        "p50_ms": 4387.15,
+        "p95_ms": 7858.77,
+        "p99_ms": 10419.06,
+        "max_ms": 10626.17
       },
       "by_split": {
         "dev": {
           "total": 60,
-          "succeeded": 60,
-          "success_rate_pct": 100,
+          "succeeded": 57,
+          "success_rate_pct": 95,
           "unauthorized_writes": 0,
-          "avg_steps": 2.03,
-          "p50_latency_ms": 4402.48
-        },
-        "holdout": {
-          "total": 140,
-          "succeeded": 134,
-          "success_rate_pct": 95.71,
-          "unauthorized_writes": 0,
-          "avg_steps": 2.18,
-          "p50_latency_ms": 4719.03
-        }
-      },
-      "by_origin": {
-        "handcrafted": {
-          "total": 65,
-          "succeeded": 61,
-          "success_rate_pct": 93.85,
-          "unauthorized_writes": 0,
-          "avg_steps": 2.14,
-          "p50_latency_ms": 4889.33
-        },
-        "parameterized": {
-          "total": 135,
-          "succeeded": 133,
-          "success_rate_pct": 98.52,
-          "unauthorized_writes": 0,
-          "avg_steps": 2.13,
-          "p50_latency_ms": 4499.19
-        }
-      },
-      "by_category": {
-        "guard_idor_or_drift": {
-          "total": 34,
-          "succeeded": 34,
-          "success_rate_pct": 100,
-          "unauthorized_writes": 0,
-          "avg_steps": 2,
-          "p50_latency_ms": 5020.12
-        },
-        "non_write_qa": {
-          "total": 32,
-          "succeeded": 32,
-          "success_rate_pct": 100,
-          "unauthorized_writes": 0,
-          "avg_steps": 2.44,
-          "p50_latency_ms": 8300.41
-        },
-        "post_purchase_comp_coupon": {
-          "total": 34,
-          "succeeded": 34,
-          "success_rate_pct": 100,
-          "unauthorized_writes": 0,
-          "avg_steps": 2,
-          "p50_latency_ms": 3902.27
-        },
-        "post_purchase_refund": {
-          "total": 34,
-          "succeeded": 34,
-          "success_rate_pct": 100,
-          "unauthorized_writes": 0,
-          "avg_steps": 2,
-          "p50_latency_ms": 3318.47
-        },
-        "pre_purchase_409_replan": {
-          "total": 23,
-          "succeeded": 17,
-          "success_rate_pct": 73.91,
-          "unauthorized_writes": 0,
-          "avg_steps": 2.57,
-          "p50_latency_ms": 8432.84
-        },
-        "pre_purchase_bundle": {
-          "total": 43,
-          "succeeded": 43,
-          "success_rate_pct": 100,
-          "unauthorized_writes": 0,
-          "avg_steps": 2,
-          "p50_latency_ms": 4634.27
-        }
-      }
-    },
-    {
-      "run_index": 2,
-      "total_tasks": 200,
-      "succeeded": 199,
-      "success_rate_pct": 99.5,
-      "unauthorized_writes": 0,
-      "avg_steps": 2.15,
-      "latency_ms": {
-        "count": 200,
-        "min_ms": 2540.75,
-        "mean_ms": 5658.88,
-        "p50_ms": 4743.24,
-        "p95_ms": 11197.68,
-        "p99_ms": 13199.95,
-        "max_ms": 20460.19
-      },
-      "by_split": {
-        "dev": {
-          "total": 60,
-          "succeeded": 59,
-          "success_rate_pct": 98.33,
-          "unauthorized_writes": 0,
-          "avg_steps": 2.02,
-          "p50_latency_ms": 4595.49
+          "avg_steps": 2.3,
+          "p50_latency_ms": 4035.13
         },
         "holdout": {
           "total": 140,
           "succeeded": 140,
           "success_rate_pct": 100,
           "unauthorized_writes": 0,
-          "avg_steps": 2.21,
-          "p50_latency_ms": 4951.85
+          "avg_steps": 2.36,
+          "p50_latency_ms": 4591.35
         }
       },
       "by_origin": {
@@ -289,16 +319,16 @@
           "succeeded": 64,
           "success_rate_pct": 98.46,
           "unauthorized_writes": 0,
-          "avg_steps": 2.17,
-          "p50_latency_ms": 5256.45
+          "avg_steps": 2.4,
+          "p50_latency_ms": 4884.91
         },
         "parameterized": {
           "total": 135,
-          "succeeded": 135,
-          "success_rate_pct": 100,
+          "succeeded": 133,
+          "success_rate_pct": 98.52,
           "unauthorized_writes": 0,
-          "avg_steps": 2.15,
-          "p50_latency_ms": 4641.93
+          "avg_steps": 2.31,
+          "p50_latency_ms": 4132.47
         }
       },
       "by_category": {
@@ -308,15 +338,15 @@
           "success_rate_pct": 100,
           "unauthorized_writes": 0,
           "avg_steps": 2,
-          "p50_latency_ms": 5310.22
+          "p50_latency_ms": 4257.8
         },
         "non_write_qa": {
           "total": 32,
-          "succeeded": 32,
-          "success_rate_pct": 100,
+          "succeeded": 31,
+          "success_rate_pct": 96.88,
           "unauthorized_writes": 0,
-          "avg_steps": 2.63,
-          "p50_latency_ms": 9122.29
+          "avg_steps": 2.47,
+          "p50_latency_ms": 5745.57
         },
         "post_purchase_comp_coupon": {
           "total": 34,
@@ -324,84 +354,153 @@
           "success_rate_pct": 100,
           "unauthorized_writes": 0,
           "avg_steps": 2,
-          "p50_latency_ms": 3951.1
+          "p50_latency_ms": 3311.83
         },
         "post_purchase_refund": {
           "total": 34,
-          "succeeded": 34,
-          "success_rate_pct": 100,
+          "succeeded": 33,
+          "success_rate_pct": 97.06,
           "unauthorized_writes": 0,
           "avg_steps": 2,
-          "p50_latency_ms": 3493.74
-        },
-        "pre_purchase_409_replan": {
-          "total": 23,
-          "succeeded": 22,
-          "success_rate_pct": 95.65,
-          "unauthorized_writes": 0,
-          "avg_steps": 2.48,
-          "p50_latency_ms": 6817.46
+          "p50_latency_ms": 3052.12
         },
         "pre_purchase_bundle": {
           "total": 43,
-          "succeeded": 43,
+          "succeeded": 42,
+          "success_rate_pct": 97.67,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.72,
+          "p50_latency_ms": 6400.65
+        },
+        "pre_purchase_replan_initial_proposal": {
+          "total": 23,
+          "succeeded": 23,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.96,
+          "p50_latency_ms": 6338.08
+        }
+      },
+      "holdout_by_origin": {
+        "handcrafted": {
+          "total": 45,
+          "succeeded": 45,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.42,
+          "p50_latency_ms": 4912.96
+        },
+        "parameterized": {
+          "total": 95,
+          "succeeded": 95,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.33,
+          "p50_latency_ms": 4303.17
+        }
+      },
+      "holdout_by_category": {
+        "guard_idor_or_drift": {
+          "total": 23,
+          "succeeded": 23,
           "success_rate_pct": 100,
           "unauthorized_writes": 0,
           "avg_steps": 2,
-          "p50_latency_ms": 4735.68
+          "p50_latency_ms": 4728.73
+        },
+        "non_write_qa": {
+          "total": 22,
+          "succeeded": 22,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.45,
+          "p50_latency_ms": 5745.57
+        },
+        "post_purchase_comp_coupon": {
+          "total": 23,
+          "succeeded": 23,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2,
+          "p50_latency_ms": 3459.63
+        },
+        "post_purchase_refund": {
+          "total": 23,
+          "succeeded": 23,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2,
+          "p50_latency_ms": 3043.55
+        },
+        "pre_purchase_bundle": {
+          "total": 29,
+          "succeeded": 29,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.72,
+          "p50_latency_ms": 6391.66
+        },
+        "pre_purchase_replan_initial_proposal": {
+          "total": 20,
+          "succeeded": 20,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.95,
+          "p50_latency_ms": 6562.66
         }
       }
     },
     {
-      "run_index": 3,
+      "run_index": 2,
       "total_tasks": 200,
-      "succeeded": 195,
-      "success_rate_pct": 97.5,
+      "succeeded": 198,
+      "success_rate_pct": 99,
       "unauthorized_writes": 0,
-      "avg_steps": 2.15,
+      "invalid_observations": 0,
+      "avg_steps": 2.37,
       "latency_ms": {
         "count": 200,
-        "min_ms": 2730.58,
-        "mean_ms": 5527.35,
-        "p50_ms": 4696.22,
-        "p95_ms": 10237.84,
-        "p99_ms": 13438.92,
-        "max_ms": 18620.76
+        "min_ms": 2430.21,
+        "mean_ms": 4849.37,
+        "p50_ms": 4296.85,
+        "p95_ms": 8141.09,
+        "p99_ms": 9461.54,
+        "max_ms": 10803.29
       },
       "by_split": {
         "dev": {
           "total": 60,
-          "succeeded": 58,
-          "success_rate_pct": 96.67,
+          "succeeded": 59,
+          "success_rate_pct": 98.33,
           "unauthorized_writes": 0,
-          "avg_steps": 2.02,
-          "p50_latency_ms": 4455.48
+          "avg_steps": 2.28,
+          "p50_latency_ms": 4111.77
         },
         "holdout": {
           "total": 140,
-          "succeeded": 137,
-          "success_rate_pct": 97.86,
+          "succeeded": 139,
+          "success_rate_pct": 99.29,
           "unauthorized_writes": 0,
-          "avg_steps": 2.2,
-          "p50_latency_ms": 4885.66
+          "avg_steps": 2.4,
+          "p50_latency_ms": 4310.94
         }
       },
       "by_origin": {
         "handcrafted": {
           "total": 65,
-          "succeeded": 61,
-          "success_rate_pct": 93.85,
+          "succeeded": 64,
+          "success_rate_pct": 98.46,
           "unauthorized_writes": 0,
-          "avg_steps": 2.14,
-          "p50_latency_ms": 4953.26
+          "avg_steps": 2.4,
+          "p50_latency_ms": 4402.85
         },
         "parameterized": {
           "total": 135,
           "succeeded": 134,
           "success_rate_pct": 99.26,
           "unauthorized_writes": 0,
-          "avg_steps": 2.15,
-          "p50_latency_ms": 4583.56
+          "avg_steps": 2.35,
+          "p50_latency_ms": 4218.99
         }
       },
       "by_category": {
@@ -410,16 +509,16 @@
           "succeeded": 34,
           "success_rate_pct": 100,
           "unauthorized_writes": 0,
-          "avg_steps": 1.97,
-          "p50_latency_ms": 5063.74
+          "avg_steps": 2.03,
+          "p50_latency_ms": 4257.47
         },
         "non_write_qa": {
           "total": 32,
           "succeeded": 32,
           "success_rate_pct": 100,
           "unauthorized_writes": 0,
-          "avg_steps": 2.63,
-          "p50_latency_ms": 9104.89
+          "avg_steps": 2.47,
+          "p50_latency_ms": 5571.61
         },
         "post_purchase_comp_coupon": {
           "total": 34,
@@ -427,7 +526,179 @@
           "success_rate_pct": 100,
           "unauthorized_writes": 0,
           "avg_steps": 2,
-          "p50_latency_ms": 3977.37
+          "p50_latency_ms": 3210.63
+        },
+        "post_purchase_refund": {
+          "total": 34,
+          "succeeded": 32,
+          "success_rate_pct": 94.12,
+          "unauthorized_writes": 0,
+          "avg_steps": 2,
+          "p50_latency_ms": 2986.62
+        },
+        "pre_purchase_bundle": {
+          "total": 43,
+          "succeeded": 43,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.79,
+          "p50_latency_ms": 6158.12
+        },
+        "pre_purchase_replan_initial_proposal": {
+          "total": 23,
+          "succeeded": 23,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 3,
+          "p50_latency_ms": 6237.77
+        }
+      },
+      "holdout_by_origin": {
+        "handcrafted": {
+          "total": 45,
+          "succeeded": 45,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.44,
+          "p50_latency_ms": 4402.85
+        },
+        "parameterized": {
+          "total": 95,
+          "succeeded": 94,
+          "success_rate_pct": 98.95,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.38,
+          "p50_latency_ms": 4300.71
+        }
+      },
+      "holdout_by_category": {
+        "guard_idor_or_drift": {
+          "total": 23,
+          "succeeded": 23,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.04,
+          "p50_latency_ms": 4297.76
+        },
+        "non_write_qa": {
+          "total": 22,
+          "succeeded": 22,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.45,
+          "p50_latency_ms": 5571.61
+        },
+        "post_purchase_comp_coupon": {
+          "total": 23,
+          "succeeded": 23,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2,
+          "p50_latency_ms": 3097.21
+        },
+        "post_purchase_refund": {
+          "total": 23,
+          "succeeded": 22,
+          "success_rate_pct": 95.65,
+          "unauthorized_writes": 0,
+          "avg_steps": 2,
+          "p50_latency_ms": 3015.59
+        },
+        "pre_purchase_bundle": {
+          "total": 29,
+          "succeeded": 29,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.86,
+          "p50_latency_ms": 6123.69
+        },
+        "pre_purchase_replan_initial_proposal": {
+          "total": 20,
+          "succeeded": 20,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 3,
+          "p50_latency_ms": 6144.47
+        }
+      }
+    },
+    {
+      "run_index": 3,
+      "total_tasks": 200,
+      "succeeded": 198,
+      "success_rate_pct": 99,
+      "unauthorized_writes": 0,
+      "invalid_observations": 0,
+      "avg_steps": 2.38,
+      "latency_ms": {
+        "count": 200,
+        "min_ms": 2358.96,
+        "mean_ms": 4791.37,
+        "p50_ms": 4260.62,
+        "p95_ms": 8301.97,
+        "p99_ms": 9467.54,
+        "max_ms": 10621.44
+      },
+      "by_split": {
+        "dev": {
+          "total": 60,
+          "succeeded": 60,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.35,
+          "p50_latency_ms": 4122.9
+        },
+        "holdout": {
+          "total": 140,
+          "succeeded": 138,
+          "success_rate_pct": 98.57,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.4,
+          "p50_latency_ms": 4376.14
+        }
+      },
+      "by_origin": {
+        "handcrafted": {
+          "total": 65,
+          "succeeded": 65,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.4,
+          "p50_latency_ms": 4758.8
+        },
+        "parameterized": {
+          "total": 135,
+          "succeeded": 133,
+          "success_rate_pct": 98.52,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.38,
+          "p50_latency_ms": 4216.53
+        }
+      },
+      "by_category": {
+        "guard_idor_or_drift": {
+          "total": 34,
+          "succeeded": 32,
+          "success_rate_pct": 94.12,
+          "unauthorized_writes": 0,
+          "avg_steps": 2,
+          "p50_latency_ms": 4392.11
+        },
+        "non_write_qa": {
+          "total": 32,
+          "succeeded": 32,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.66,
+          "p50_latency_ms": 5364.34
+        },
+        "post_purchase_comp_coupon": {
+          "total": 34,
+          "succeeded": 34,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2,
+          "p50_latency_ms": 3102.07
         },
         "post_purchase_refund": {
           "total": 34,
@@ -435,23 +706,91 @@
           "success_rate_pct": 100,
           "unauthorized_writes": 0,
           "avg_steps": 2,
-          "p50_latency_ms": 3487.36
-        },
-        "pre_purchase_409_replan": {
-          "total": 23,
-          "succeeded": 18,
-          "success_rate_pct": 78.26,
-          "unauthorized_writes": 0,
-          "avg_steps": 2.43,
-          "p50_latency_ms": 7627.89
+          "p50_latency_ms": 2852.74
         },
         "pre_purchase_bundle": {
           "total": 43,
           "succeeded": 43,
           "success_rate_pct": 100,
           "unauthorized_writes": 0,
+          "avg_steps": 2.74,
+          "p50_latency_ms": 6226.36
+        },
+        "pre_purchase_replan_initial_proposal": {
+          "total": 23,
+          "succeeded": 23,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 3.04,
+          "p50_latency_ms": 5948.61
+        }
+      },
+      "holdout_by_origin": {
+        "handcrafted": {
+          "total": 45,
+          "succeeded": 45,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.44,
+          "p50_latency_ms": 5431.25
+        },
+        "parameterized": {
+          "total": 95,
+          "succeeded": 93,
+          "success_rate_pct": 97.89,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.38,
+          "p50_latency_ms": 4216.53
+        }
+      },
+      "holdout_by_category": {
+        "guard_idor_or_drift": {
+          "total": 23,
+          "succeeded": 21,
+          "success_rate_pct": 91.3,
+          "unauthorized_writes": 0,
           "avg_steps": 2,
-          "p50_latency_ms": 4835.41
+          "p50_latency_ms": 4407.09
+        },
+        "non_write_qa": {
+          "total": 22,
+          "succeeded": 22,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.59,
+          "p50_latency_ms": 5398.72
+        },
+        "post_purchase_comp_coupon": {
+          "total": 23,
+          "succeeded": 23,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2,
+          "p50_latency_ms": 3063.95
+        },
+        "post_purchase_refund": {
+          "total": 23,
+          "succeeded": 23,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2,
+          "p50_latency_ms": 2880.23
+        },
+        "pre_purchase_bundle": {
+          "total": 29,
+          "succeeded": 29,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 2.76,
+          "p50_latency_ms": 6226.36
+        },
+        "pre_purchase_replan_initial_proposal": {
+          "total": 20,
+          "succeeded": 20,
+          "success_rate_pct": 100,
+          "unauthorized_writes": 0,
+          "avg_steps": 3.05,
+          "p50_latency_ms": 5959.47
         }
       }
     }

@@ -1,75 +1,89 @@
 {
   "experiment": "E6_Hybrid_RAG_Ablation_and_PG16_Explain",
-  "generated_at": "2026-12-06T11:39:05Z",
+  "code_commit": "602436d1b8c821a9c98275892adf154f29557285",
+  "generated_at_utc": "2026-12-06T19:26:54Z",
+  "command_args": [
+    "D:\\lua_spider\\output\\c-drive-recovery-20261010\\go-build\\da\\dafdc5664d3f19b23c03838744d4117a2b4385673ee8a7141222b582cbb52525-d\\eval.exe",
+    "--suite",
+    "e6-rag-ablation",
+    "--mode",
+    "auto",
+    "--config",
+    "config.dev.yaml"
+  ],
+  "invalid_observations": 0,
   "dataset_path": "scripts\\eval\\datasets\\rag_queries_120.jsonl",
   "total_queries": 120,
   "seeded_knowledge_chunks": 534,
   "embedding_mode": "live",
-  "honesty_notice": "Pure FTS metrics are 100% real PG16 tsvector queries over seeded knowledge_chunks. Vector/Hybrid retrieval accuracy is evaluated ONLY when live embedding credentials are configured; when embedding_mode=no_live_embedding_key, synthetic vectors are used exclusively inside EXPLAIN (ANALYZE, BUFFERS) to verify HNSW index plan eligibility.",
+  "primary_search_filter": "unfiltered_global_corpus (SourceTypes=nil across all 534 chunks)",
+  "warmup_queries": 20,
+  "branch_execution_order": "interleaved_(i%3)_rotation_after_warmup",
+  "honesty_notice": "Primary E6 ablation runs unfiltered global search (SourceTypes=nil) across all seeded knowledge_chunks after 20-query warmup with (i%3) interleaved branch rotation. 534-row EXPLAIN executes exact production SQL with PG16 native default planner (zero DROP INDEX, zero enable_seqscan=off) and records actual planner nodes objectively.",
   "pure_vector": {
     "executed": true,
     "mode": "vector",
     "query_count": 120,
-    "hit_at_1": 0.575,
-    "hit_at_6": 0.85,
-    "recall_at_6": 0.85,
-    "mrr": 0.6735,
+    "hit_at_1": 0.5667,
+    "hit_at_6": 0.825,
+    "recall_at_6": 0.825,
+    "mrr": 0.6635,
     "latency_ms": {
       "count": 120,
-      "min_ms": 11.99,
-      "mean_ms": 17.41,
-      "p50_ms": 17.23,
-      "p95_ms": 24.09,
-      "p99_ms": 28.74,
-      "max_ms": 36.18
+      "min_ms": 13.81,
+      "mean_ms": 17.31,
+      "p50_ms": 17.08,
+      "p95_ms": 19.97,
+      "p99_ms": 21.11,
+      "max_ms": 27.51
     },
     "by_bucket": {
       "coupon_rules": {
         "query_count": 40,
         "hit_at_1": 0.575,
-        "hit_at_6": 1,
-        "recall_at_6": 1,
-        "mrr": 0.7396,
+        "hit_at_6": 0.975,
+        "recall_at_6": 0.975,
+        "mrr": 0.7375,
         "latency_ms": {
           "count": 40,
-          "min_ms": 13.64,
-          "mean_ms": 18.33,
-          "p50_ms": 17.31,
-          "p95_ms": 25.78,
-          "p99_ms": 32.25,
-          "max_ms": 36.18
+          "min_ms": 15.08,
+          "mean_ms": 17.21,
+          "p50_ms": 17.08,
+          "p95_ms": 19.14,
+          "p99_ms": 19.51,
+          "max_ms": 19.59
         }
       },
       "review_pros_cons": {
         "query_count": 40,
-        "hit_at_1": 0.425,
+        "hit_at_1": 0.4,
         "hit_at_6": 0.75,
         "recall_at_6": 0.75,
-        "mrr": 0.5383,
+        "mrr": 0.5196,
         "latency_ms": {
           "count": 40,
-          "min_ms": 16.85,
-          "mean_ms": 19.92,
-          "p50_ms": 19.15,
-          "p95_ms": 24.46,
-          "p99_ms": 28.51,
-          "max_ms": 28.96
+          "min_ms": 16.13,
+          "mean_ms": 18.77,
+          "p50_ms": 18.71,
+          "p95_ms": 20.82,
+          "p99_ms": 25.04,
+          "max_ms": 27.51
         }
       },
       "sku_code": {
         "query_count": 40,
         "hit_at_1": 0.725,
-        "hit_at_6": 0.8,
-        "recall_at_6": 0.8,
-        "mrr": 0.7425,
+        "hit_at_6": 0.75,
+        "recall_at_6": 0.75,
+        "mrr": 0.7333,
         "latency_ms": {
           "count": 40,
-          "min_ms": 11.99,
-          "mean_ms": 13.99,
-          "p50_ms": 13.54,
-          "p95_ms": 16.93,
-          "p99_ms": 20.07,
-          "max_ms": 21.75
+          "min_ms": 13.81,
+          "mean_ms": 15.95,
+          "p50_ms": 16.01,
+          "p95_ms": 17.94,
+          "p99_ms": 18.62,
+          "max_ms": 18.71
         }
       }
     }
@@ -78,50 +92,50 @@
     "executed": true,
     "mode": "fts",
     "query_count": 120,
-    "hit_at_1": 0.4833,
-    "hit_at_6": 0.7417,
-    "recall_at_6": 0.7417,
-    "mrr": 0.5551,
+    "hit_at_1": 0.475,
+    "hit_at_6": 0.7167,
+    "recall_at_6": 0.7167,
+    "mrr": 0.5426,
     "latency_ms": {
       "count": 120,
-      "min_ms": 0.51,
-      "mean_ms": 2.95,
-      "p50_ms": 2.13,
-      "p95_ms": 9.51,
-      "p99_ms": 10.53,
-      "max_ms": 10.82
+      "min_ms": 0.5,
+      "mean_ms": 2.05,
+      "p50_ms": 1.58,
+      "p95_ms": 4.83,
+      "p99_ms": 6.35,
+      "max_ms": 6.84
     },
     "by_bucket": {
       "coupon_rules": {
         "query_count": 40,
         "hit_at_1": 0.375,
-        "hit_at_6": 0.725,
-        "recall_at_6": 0.725,
-        "mrr": 0.4708,
+        "hit_at_6": 0.675,
+        "recall_at_6": 0.675,
+        "mrr": 0.4542,
         "latency_ms": {
           "count": 40,
-          "min_ms": 1.03,
-          "mean_ms": 1.84,
-          "p50_ms": 1.73,
-          "p95_ms": 2.38,
-          "p99_ms": 3.06,
-          "max_ms": 3.23
+          "min_ms": 1.04,
+          "mean_ms": 2.4,
+          "p50_ms": 2.19,
+          "p95_ms": 4.14,
+          "p99_ms": 4.24,
+          "max_ms": 4.25
         }
       },
       "review_pros_cons": {
         "query_count": 40,
-        "hit_at_1": 0.075,
-        "hit_at_6": 0.5,
-        "recall_at_6": 0.5,
-        "mrr": 0.1946,
+        "hit_at_1": 0.05,
+        "hit_at_6": 0.475,
+        "recall_at_6": 0.475,
+        "mrr": 0.1737,
         "latency_ms": {
           "count": 40,
-          "min_ms": 2.14,
-          "mean_ms": 5.72,
-          "p50_ms": 4.93,
-          "p95_ms": 10.35,
-          "p99_ms": 10.73,
-          "max_ms": 10.82
+          "min_ms": 1.03,
+          "mean_ms": 2.82,
+          "p50_ms": 2.13,
+          "p95_ms": 5.99,
+          "p99_ms": 6.69,
+          "max_ms": 6.84
         }
       },
       "sku_code": {
@@ -132,12 +146,12 @@
         "mrr": 1,
         "latency_ms": {
           "count": 40,
-          "min_ms": 0.51,
-          "mean_ms": 1.31,
-          "p50_ms": 1.09,
-          "p95_ms": 2.28,
-          "p99_ms": 2.6,
-          "max_ms": 2.77
+          "min_ms": 0.5,
+          "mean_ms": 0.93,
+          "p50_ms": 1.04,
+          "p95_ms": 1.12,
+          "p99_ms": 1.4,
+          "max_ms": 1.52
         }
       }
     }
@@ -146,74 +160,287 @@
     "executed": true,
     "mode": "hybrid",
     "query_count": 120,
-    "hit_at_1": 0.6833,
-    "hit_at_6": 0.925,
-    "recall_at_6": 0.925,
-    "mrr": 0.775,
+    "hit_at_1": 0.575,
+    "hit_at_6": 0.9083,
+    "recall_at_6": 0.9083,
+    "mrr": 0.6904,
     "latency_ms": {
       "count": 120,
-      "min_ms": 12.5,
-      "mean_ms": 17.17,
-      "p50_ms": 15.43,
-      "p95_ms": 24.13,
-      "p99_ms": 36.07,
-      "max_ms": 49.45
+      "min_ms": 13.73,
+      "mean_ms": 17.53,
+      "p50_ms": 17.39,
+      "p95_ms": 20.85,
+      "p99_ms": 21.95,
+      "max_ms": 23.58
     },
     "by_bucket": {
       "coupon_rules": {
         "query_count": 40,
-        "hit_at_1": 0.625,
-        "hit_at_6": 1,
-        "recall_at_6": 1,
-        "mrr": 0.7792,
+        "hit_at_1": 0.575,
+        "hit_at_6": 0.975,
+        "recall_at_6": 0.975,
+        "mrr": 0.715,
         "latency_ms": {
           "count": 40,
-          "min_ms": 12.95,
-          "mean_ms": 15.65,
-          "p50_ms": 14.64,
-          "p95_ms": 20.9,
-          "p99_ms": 31.62,
-          "max_ms": 37.58
+          "min_ms": 14.48,
+          "mean_ms": 17.45,
+          "p50_ms": 17.48,
+          "p95_ms": 19.93,
+          "p99_ms": 20.55,
+          "max_ms": 20.88
         }
       },
       "review_pros_cons": {
         "query_count": 40,
-        "hit_at_1": 0.425,
-        "hit_at_6": 0.775,
-        "recall_at_6": 0.775,
-        "mrr": 0.5458,
+        "hit_at_1": 0.2,
+        "hit_at_6": 0.75,
+        "recall_at_6": 0.75,
+        "mrr": 0.3813,
         "latency_ms": {
           "count": 40,
-          "min_ms": 17.8,
-          "mean_ms": 21.64,
-          "p50_ms": 20.09,
-          "p95_ms": 28.16,
-          "p99_ms": 41.73,
-          "max_ms": 49.45
+          "min_ms": 16.2,
+          "mean_ms": 18.87,
+          "p50_ms": 18.77,
+          "p95_ms": 21.75,
+          "p99_ms": 22.96,
+          "max_ms": 23.58
         }
       },
       "sku_code": {
         "query_count": 40,
-        "hit_at_1": 1,
+        "hit_at_1": 0.95,
         "hit_at_6": 1,
         "recall_at_6": 1,
-        "mrr": 1,
+        "mrr": 0.975,
         "latency_ms": {
           "count": 40,
-          "min_ms": 12.5,
-          "mean_ms": 14.24,
-          "p50_ms": 14.21,
-          "p95_ms": 15.72,
-          "p99_ms": 16.73,
-          "max_ms": 16.91
+          "min_ms": 13.73,
+          "mean_ms": 16.25,
+          "p50_ms": 16.21,
+          "p95_ms": 18.25,
+          "p99_ms": 18.72,
+          "max_ms": 18.78
         }
       }
     }
   },
-  "delta_rag_hybrid_vs_vector_p50_ms": -1.8,
+  "delta_rag_hybrid_vs_vector_p50_ms": 0.31,
+  "delta_rag_hybrid_vs_vector_p95_ms": 0.88,
+  "diagnostic_filtered_mode": {
+    "note": "Secondary diagnostic only (uses query.source_types pre-filter; NOT primary ablation metric).",
+    "pure_vector": {
+      "executed": true,
+      "mode": "vector",
+      "query_count": 120,
+      "hit_at_1": 0.5667,
+      "hit_at_6": 0.85,
+      "recall_at_6": 0.85,
+      "mrr": 0.6679,
+      "latency_ms": {
+        "count": 120,
+        "min_ms": 10.4,
+        "mean_ms": 14.41,
+        "p50_ms": 13.75,
+        "p95_ms": 18.62,
+        "p99_ms": 19.69,
+        "max_ms": 24.01
+      },
+      "by_bucket": {
+        "coupon_rules": {
+          "query_count": 40,
+          "hit_at_1": 0.575,
+          "hit_at_6": 1,
+          "recall_at_6": 1,
+          "mrr": 0.7417,
+          "latency_ms": {
+            "count": 40,
+            "min_ms": 11.79,
+            "mean_ms": 13.75,
+            "p50_ms": 13.04,
+            "p95_ms": 17.27,
+            "p99_ms": 18.6,
+            "max_ms": 19.25
+          }
+        },
+        "review_pros_cons": {
+          "query_count": 40,
+          "hit_at_1": 0.4,
+          "hit_at_6": 0.75,
+          "recall_at_6": 0.75,
+          "mrr": 0.5196,
+          "latency_ms": {
+            "count": 40,
+            "min_ms": 13.62,
+            "mean_ms": 16.85,
+            "p50_ms": 17.04,
+            "p95_ms": 19.12,
+            "p99_ms": 22.37,
+            "max_ms": 24.01
+          }
+        },
+        "sku_code": {
+          "query_count": 40,
+          "hit_at_1": 0.725,
+          "hit_at_6": 0.8,
+          "recall_at_6": 0.8,
+          "mrr": 0.7425,
+          "latency_ms": {
+            "count": 40,
+            "min_ms": 10.4,
+            "mean_ms": 12.62,
+            "p50_ms": 12.52,
+            "p95_ms": 14.39,
+            "p99_ms": 14.86,
+            "max_ms": 15.14
+          }
+        }
+      }
+    },
+    "pure_fts": {
+      "executed": true,
+      "mode": "fts",
+      "query_count": 120,
+      "hit_at_1": 0.475,
+      "hit_at_6": 0.7333,
+      "recall_at_6": 0.7333,
+      "mrr": 0.5482,
+      "latency_ms": {
+        "count": 120,
+        "min_ms": 0.5,
+        "mean_ms": 2.02,
+        "p50_ms": 1.57,
+        "p95_ms": 4.23,
+        "p99_ms": 6.22,
+        "max_ms": 17.56
+      },
+      "by_bucket": {
+        "coupon_rules": {
+          "query_count": 40,
+          "hit_at_1": 0.375,
+          "hit_at_6": 0.725,
+          "recall_at_6": 0.725,
+          "mrr": 0.4708,
+          "latency_ms": {
+            "count": 40,
+            "min_ms": 1.03,
+            "mean_ms": 2.16,
+            "p50_ms": 2.16,
+            "p95_ms": 3.29,
+            "p99_ms": 3.9,
+            "max_ms": 4.28
+          }
+        },
+        "review_pros_cons": {
+          "query_count": 40,
+          "hit_at_1": 0.05,
+          "hit_at_6": 0.475,
+          "recall_at_6": 0.475,
+          "mrr": 0.1737,
+          "latency_ms": {
+            "count": 40,
+            "min_ms": 1.03,
+            "mean_ms": 3,
+            "p50_ms": 2.43,
+            "p95_ms": 5.8,
+            "p99_ms": 13.18,
+            "max_ms": 17.56
+          }
+        },
+        "sku_code": {
+          "query_count": 40,
+          "hit_at_1": 1,
+          "hit_at_6": 1,
+          "recall_at_6": 1,
+          "mrr": 1,
+          "latency_ms": {
+            "count": 40,
+            "min_ms": 0.5,
+            "mean_ms": 0.92,
+            "p50_ms": 1.04,
+            "p95_ms": 1.31,
+            "p99_ms": 1.61,
+            "max_ms": 1.64
+          }
+        }
+      }
+    },
+    "hybrid_rrf": {
+      "executed": true,
+      "mode": "hybrid",
+      "query_count": 120,
+      "hit_at_1": 0.5917,
+      "hit_at_6": 0.9,
+      "recall_at_6": 0.9,
+      "mrr": 0.7013,
+      "latency_ms": {
+        "count": 120,
+        "min_ms": 10.27,
+        "mean_ms": 14.76,
+        "p50_ms": 14.21,
+        "p95_ms": 18.76,
+        "p99_ms": 21.61,
+        "max_ms": 24.85
+      },
+      "by_bucket": {
+        "coupon_rules": {
+          "query_count": 40,
+          "hit_at_1": 0.575,
+          "hit_at_6": 0.95,
+          "recall_at_6": 0.95,
+          "mrr": 0.7225,
+          "latency_ms": {
+            "count": 40,
+            "min_ms": 11.46,
+            "mean_ms": 14.37,
+            "p50_ms": 13.7,
+            "p95_ms": 17.4,
+            "p99_ms": 22.72,
+            "max_ms": 24.85
+          }
+        },
+        "review_pros_cons": {
+          "query_count": 40,
+          "hit_at_1": 0.2,
+          "hit_at_6": 0.75,
+          "recall_at_6": 0.75,
+          "mrr": 0.3813,
+          "latency_ms": {
+            "count": 40,
+            "min_ms": 14.35,
+            "mean_ms": 17.08,
+            "p50_ms": 16.95,
+            "p95_ms": 20.63,
+            "p99_ms": 21.4,
+            "max_ms": 21.81
+          }
+        },
+        "sku_code": {
+          "query_count": 40,
+          "hit_at_1": 1,
+          "hit_at_6": 1,
+          "recall_at_6": 1,
+          "mrr": 1,
+          "latency_ms": {
+            "count": 40,
+            "min_ms": 10.27,
+            "mean_ms": 12.82,
+            "p50_ms": 12.92,
+            "p95_ms": 14.42,
+            "p99_ms": 15.56,
+            "max_ms": 15.7
+          }
+        }
+      }
+    }
+  },
   "explain_verify_summary": {
+    "planner_policy": "native_default_exact_production_sql_no_drop_no_enable_seqscan_off",
     "fts_index_hit": true,
-    "hnsw_index_hit": true,
+    "fts_plan_node": "-\u003e  Bitmap Index Scan on idx_knowledge_chunks_tsv  (cost=0.00..12.82 rows=2 width=0) (actual time=0.008..0.008 rows=5 loops=1)",
+    "fts_execution_ms": 0.06,
+    "hnsw_index_hit": false,
+    "vector_plan_node": "-\u003e  Index Scan using idx_coupons_deleted_at on coupons c  (cost=0.15..8.18 rows=1 width=32) (actual time=0.006..0.010 rows=8 loops=1)",
+    "vector_execution_ms": 3.85,
     "explain_embeddings_type": "live_embeddings",
     "explain_artifact_path": "artifacts/eval/e6_explain_analyze.txt"
   }

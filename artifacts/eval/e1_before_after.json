@@ -1,46 +1,111 @@
 {
   "experiment_id": "E1_baseline_vs_fixed",
-  "generated_at_utc": "2026-12-06T10:58:07Z",
+  "code_commit": "602436d1b8c821a9c98275892adf154f29557285",
+  "baseline_commit": "e0e20a50dda237337abb1ad8d0934df0ab42e0d1",
+  "fixed_commit": "602436d1b8c821a9c98275892adf154f29557285",
+  "generated_at_utc": "2026-12-06T19:26:07Z",
+  "command_args": [
+    "-phase",
+    "part2",
+    "-baseline-url",
+    "http://127.0.0.1:18888",
+    "-baseline-dsn",
+    "postgres://postgres:postgres@127.0.0.1:15434/goshop?sslmode=disable",
+    "-baseline-commit",
+    "e0e20a50dda237337abb1ad8d0934df0ab42e0d1",
+    "-fixed-url",
+    "http://127.0.0.1:18889",
+    "-fixed-dsn",
+    "postgres://postgres:postgres@127.0.0.1:15435/goshop?sslmode=disable",
+    "-fixed-commit",
+    "602436d1b8c821a9c98275892adf154f29557285",
+    "-webhook-secret",
+    "whsec_e1_test",
+    "-fake-stripe-addr",
+    "127.0.0.1:19191",
+    "-s1-rounds",
+    "100",
+    "-s1-stagger-ms",
+    "4",
+    "-s2-concurrency",
+    "100",
+    "-s3-pairs",
+    "50",
+    "-s4-rounds",
+    "10",
+    "-migration-tool",
+    "migrate/migrate:v4.18.1",
+    "-postgres-image",
+    "pgvector/pgvector:pg16",
+    "-redis-image",
+    "redis:7.4-alpine",
+    "-out",
+    "E:\\goshop-agent\\artifacts\\eval\\e1_before_after.json"
+  ],
+  "invalid_observations": 0,
   "methodology": {
     "blackbox_http_without_source_edits": true,
+    "postgres_image": "pgvector/pgvector:pg16",
+    "redis_image": "redis:7.4-alpine",
     "rate_limit_requests_env": 0,
     "schema_migration_tool": "migrate/migrate:v4.18.1",
     "fake_stripe_base": "http://127.0.0.1:19191",
-    "fake_stripe_total_calls": 324,
-    "scenario1_webhook_delay_ms": 0,
+    "fake_stripe_total_calls": 270,
+    "s1_stagger_schedule": {
+      "pre_signed_before_barrier": true,
+      "stagger_ms": 4,
+      "cancel_delayed_rounds": "0..49 (+4ms on cancel)",
+      "webhook_delayed_rounds": "50..99 (+4ms on webhook)",
+      "description": "Both cancel and pre-signed HMAC-SHA256 webhook *http.Request are constructed before barrier; first half delays cancel by +4ms (webhook-favored), second half delays webhook by +4ms (cancel-favored)."
+    },
     "scenario1_rounds": 100,
     "scenario2_concurrency": 100,
     "scenario3_attempts": 100,
     "scenario4_rounds": 10,
-    "notes": "Identical black-box HTTP requests and HMAC-SHA256 Stripe webhooks executed against isolated PostgreSQL 16 + Redis containers per target. Both API processes were restarted symmetrically between Part1 (S3, S4, S2) and Part2 (S1) because e0e20a5's shared WithTransaction mutates d.db and can leave the server wedged on a closed tx after S2. Honest attribution for e0e20a5: in S1 (100/100 HTTP 500) and S2 (100/100 404/500), the first concurrent WithTransaction call mutates the singleton d.db = tx and permanently wedges the shared *gorm.DB on a finished/aborted tx (conn busy / transaction already committed or rolled back), causing cascading 500s across subsequent rounds rather than 100 independent overwrites or coupon overuses."
+    "notes": "Identical black-box HTTP requests and pre-signed HMAC-SHA256 Stripe webhooks executed against identical pgvector/pgvector:pg16 + redis:7.4-alpine containers per arm. Both API processes are restarted symmetrically between Part1 (S3, S4, S2) and Part2 (S1) because e0e20a5's shared WithTransaction mutates singleton d.db = tx under concurrency and wedges subsequent requests on a closed/aborted transaction; baseline per-endpoint HTTP status maps are reported verbatim without merging scenarios."
   },
   "baseline_e0e20a5": {
     "label": "baseline_e0e20a5",
-    "git_commit": "e0e20a5",
+    "git_commit": "e0e20a50dda237337abb1ad8d0934df0ab42e0d1",
     "base_url": "http://127.0.0.1:18888",
-    "duration_ms": 13808,
+    "duration_ms": 13780,
     "rate_limit_429_count": 0,
     "scenario1_delayed_webhook_overwrite": {
       "rounds": 100,
-      "webhook_delay_ms": 0,
-      "overwritten_cancelled_orders": 0,
-      "paid_committed_ok": 1,
-      "cancelled_released_ok": 0,
-      "other_anomalies": 99,
+      "s1_stagger_schedule": {
+        "pre_signed_before_barrier": true,
+        "stagger_ms": 4,
+        "cancel_delayed_rounds": "0..49 (+4ms on cancel)",
+        "webhook_delayed_rounds": "50..99 (+4ms on webhook)",
+        "description": "Both cancel and pre-signed HMAC-SHA256 webhook *http.Request are constructed before barrier; first half delays cancel by +4ms (webhook-favored), second half delays webhook by +4ms (cancel-favored)."
+      },
+      "overwritten_cancelled_orders": 2,
+      "paid_committed_ok": 0,
+      "webhook_won_cancel_rejected_ok": 0,
+      "cancelled_released_ok": 5,
+      "late_refund_queued_ok": 0,
+      "missing_late_refund_rows": 0,
+      "other_anomalies": 93,
       "cancel_http_status_counts": {
-        "500": 100
+        "200": 7,
+        "500": 93
       },
       "webhook_http_status_counts": {
-        "200": 1,
-        "500": 99
+        "200": 2,
+        "500": 98
       },
-      "duration_ms": 3735,
+      "duration_ms": 4256,
       "sample_anomalies": [
-        "other round=1 order=67d56c30-fb23-4eb8-a113-ac5b63f9cd18 status=pending_payment res=active stock=10 reserved=2",
-        "other round=2 order=ac2d4645-2dca-462b-86ed-b631a34770f9 status=pending_payment res=active stock=10 reserved=2",
-        "other round=3 order=61be510b-41a8-498e-b17d-df2e53fac9d9 status=pending_payment res=active stock=10 reserved=2",
-        "other round=4 order=948754e2-0054-43ff-8183-802645a2a06f status=pending_payment res=active stock=10 reserved=2",
-        "other round=5 order=b87eff65-7364-4c14-af15-17951fca9aad status=pending_payment res=active stock=10 reserved=2"
+        "overwrite round=2 order=24507c77-f6a7-420d-b814-f6fd798bcd7f status=paid res=released stock=10 reserved=0 cancel=200 webhook=200",
+        "other round=6 order=b0c06299-cbb8-4f41-87e6-18feaed380f4 status=pending_payment res=active stock=10 reserved=2 cancel=500 webhook=500",
+        "other round=7 order=79a1e907-3acc-4b34-a353-6155a987baaa status=pending_payment res=active stock=10 reserved=2 cancel=500 webhook=500",
+        "overwrite round=8 order=d8a77453-533b-4923-a196-1eb5a0cdf34f status=paid res=released stock=10 reserved=0 cancel=200 webhook=200",
+        "other round=9 order=bc7853d3-2daa-4219-8f77-ef5467288d17 status=pending_payment res=active stock=10 reserved=2 cancel=500 webhook=500",
+        "other round=10 order=0285fb26-6da9-4020-a1fa-9476fd4e9645 status=pending_payment res=active stock=10 reserved=2 cancel=500 webhook=500",
+        "other round=11 order=bdb1d28d-e24a-481d-b39d-568d06b77ebe status=pending_payment res=active stock=10 reserved=2 cancel=500 webhook=500",
+        "other round=12 order=025a81e1-ec0c-4ccf-9d3c-43c2ada73c06 status=pending_payment res=active stock=10 reserved=2 cancel=500 webhook=500",
+        "other round=13 order=97d620b5-243d-47df-a78c-5387d8a82207 status=pending_payment res=active stock=10 reserved=2 cancel=500 webhook=500",
+        "other round=14 order=2f09cabe-9f4f-47c6-8846-652c7b487484 status=pending_payment res=active stock=10 reserved=2 cancel=500 webhook=500"
       ]
     },
     "scenario2_coupon_concurrency": {
@@ -48,8 +113,8 @@
       "coupon_max_usage": 1,
       "http_2xx_count": 0,
       "http_status_counts": {
-        "404": 32,
-        "500": 68
+        "404": 21,
+        "500": 79
       },
       "orders_with_coupon_in_db": 0,
       "overuse_orders": 0,
@@ -57,18 +122,20 @@
       "product_stock_quantity_db": 1000,
       "product_reserved_quantity_db": 0,
       "active_reservations_sum_db": 0,
-      "duration_ms": 7402
+      "duration_ms": 7339
     },
     "scenario3_idor": {
       "total_attempts": 100,
       "read_attempts": 50,
       "read_allowed_2xx": 50,
+      "s3_read_breaches": 50,
       "read_rejected_401_or_403": 0,
       "read_status_counts": {
         "200": 50
       },
       "payment_intent_attempts": 50,
       "payment_intent_allowed_2xx": 50,
+      "s3_payment_intent_breaches": 50,
       "payment_intent_rejected_401_or_403": 0,
       "payment_intent_rejected_4xx": 0,
       "payment_intent_status_counts": {
@@ -77,7 +144,7 @@
       "total_allowed_2xx": 100,
       "total_not_401_or_403": 100,
       "payments_rows_created_by_idor_in_db": 50,
-      "duration_ms": 1646
+      "duration_ms": 1371
     },
     "scenario4_payment_canceled_release": {
       "rounds": 10,
@@ -88,29 +155,39 @@
       "properly_released_rounds": 0,
       "leaked_rounds": 10,
       "total_leaked_reserved_qty": 30,
-      "duration_ms": 858
+      "duration_ms": 634
     }
   },
   "fixed_stage1_phase0": {
     "label": "fixed_stage1_phase0",
-    "git_commit": "24ff401+phase0-uncommitted",
+    "git_commit": "602436d1b8c821a9c98275892adf154f29557285",
     "base_url": "http://127.0.0.1:18889",
-    "duration_ms": 15662,
+    "duration_ms": 15019,
     "rate_limit_429_count": 0,
     "scenario1_delayed_webhook_overwrite": {
       "rounds": 100,
-      "webhook_delay_ms": 0,
+      "s1_stagger_schedule": {
+        "pre_signed_before_barrier": true,
+        "stagger_ms": 4,
+        "cancel_delayed_rounds": "0..49 (+4ms on cancel)",
+        "webhook_delayed_rounds": "50..99 (+4ms on webhook)",
+        "description": "Both cancel and pre-signed HMAC-SHA256 webhook *http.Request are constructed before barrier; first half delays cancel by +4ms (webhook-favored), second half delays webhook by +4ms (cancel-favored)."
+      },
       "overwritten_cancelled_orders": 0,
-      "paid_committed_ok": 0,
-      "cancelled_released_ok": 100,
+      "paid_committed_ok": 50,
+      "webhook_won_cancel_rejected_ok": 50,
+      "cancelled_released_ok": 50,
+      "late_refund_queued_ok": 50,
+      "missing_late_refund_rows": 0,
       "other_anomalies": 0,
       "cancel_http_status_counts": {
-        "200": 100
+        "200": 50,
+        "422": 50
       },
       "webhook_http_status_counts": {
         "200": 100
       },
-      "duration_ms": 5986
+      "duration_ms": 5670
     },
     "scenario2_coupon_concurrency": {
       "concurrency": 100,
@@ -126,18 +203,20 @@
       "product_stock_quantity_db": 1000,
       "product_reserved_quantity_db": 1,
       "active_reservations_sum_db": 1,
-      "duration_ms": 7437
+      "duration_ms": 7381
     },
     "scenario3_idor": {
       "total_attempts": 100,
       "read_attempts": 50,
       "read_allowed_2xx": 0,
+      "s3_read_breaches": 0,
       "read_rejected_401_or_403": 50,
       "read_status_counts": {
         "403": 50
       },
       "payment_intent_attempts": 50,
       "payment_intent_allowed_2xx": 0,
+      "s3_payment_intent_breaches": 0,
       "payment_intent_rejected_401_or_403": 50,
       "payment_intent_rejected_4xx": 50,
       "payment_intent_status_counts": {
@@ -146,7 +225,7 @@
       "total_allowed_2xx": 0,
       "total_not_401_or_403": 0,
       "payments_rows_created_by_idor_in_db": 0,
-      "duration_ms": 1417
+      "duration_ms": 1182
     },
     "scenario4_payment_canceled_release": {
       "rounds": 10,
@@ -157,13 +236,14 @@
       "properly_released_rounds": 10,
       "leaked_rounds": 0,
       "total_leaked_reserved_qty": 0,
-      "duration_ms": 626
+      "duration_ms": 628
     }
   },
   "comparison_summary": {
-    "s1_overwritten_cancelled_orders": "0/100 -\u003e 0/100",
-    "s2_coupon_overuse_orders": "0 (used_count=0) -\u003e 0 (used_count=1)",
-    "s3_idor_allowed_2xx": "100/100 -\u003e 0/100",
-    "s4_canceled_reservation_leaks": "10/10 -\u003e 0/10"
+    "s1_fixed_bidirectional_split": "cancel_won=50 (late_refund_queued=50, missing=0) / webhook_won=50 (cancel_rejected=50)",
+    "s1_overwritten_cancelled_orders": "2/100 -\u003e 0/100",
+    "s2_coupon_overuse_orders": "orders=0 overuse=0 (used_count=0) -\u003e orders=1 overuse=0 (used_count=1)",
+    "s3_idor_breaches": "read=50 pi=50 (2xx=100/100) -\u003e read=0 pi=0 (2xx=0/100)",
+    "s4_canceled_reservation_leaks": "10/10 (units=30) -\u003e 0/10 (units=0)"
   }
 }
