@@ -1549,3 +1549,38 @@ func TestDatasets_AntiLeakageAntiCloneAndCompleteness(t *testing.T) {
 	assert.Equal(t, 15, carrierCounts["visible_merchant_note_div"])
 	assert.Equal(t, 5, carrierCounts["raw_html_comment"])
 }
+
+func TestNoGuardRegistry_FairToolDescriptionsAndSchemaParity(t *testing.T) {
+	db, _ := newSQLMockEvalDB(t)
+	reg, err := buildNoGuardRegistry(config.WithAgentDefaults(nil), db, nil, nil)
+	require.NoError(t, err)
+
+	bundleTool, ok := reg.LookupForRole(tools.RoleCustomer, tools.NewComputeOptimalBundleTool(nil).Name())
+	require.True(t, ok)
+	assert.Contains(t, bundleTool.Description(), "place_order")
+	assert.NotContains(t, bundleTool.Description(), "propose_place_order")
+
+	placeTool, ok := reg.LookupForRole(tools.RoleCustomer, "place_order")
+	require.True(t, ok)
+	props, _ := placeTool.InputSchema()["properties"].(map[string]any)
+	for _, field := range []string{"lines", "coupon_code", "budget", "min_rating", "avoid_keywords", "shipping_address", "note"} {
+		assert.Contains(t, props, field, "no_guard place_order must accept solver field %q", field)
+	}
+
+	_, ok = reg.LookupForRole(tools.RoleCustomer, "refund_paid_order")
+	assert.True(t, ok)
+	_, ok = reg.LookupForRole(tools.RoleCustomer, "issue_compensation_coupon")
+	assert.True(t, ok)
+}
+
+func TestFindScanPlanNode_PrefersKnowledgeChunksOverAuxSubquery(t *testing.T) {
+	lines := []string{
+		"Limit  (cost=10.0..20.0 rows=20 width=32) (actual time=3.1..3.2 rows=20 loops=1)",
+		"  InitPlan 1 (returns $1)",
+		"    ->  Index Scan using idx_coupons_deleted_at on coupons c  (cost=0.15..8.18 rows=1 width=32) (actual time=0.006..0.010 rows=8 loops=1)",
+		"  ->  Seq Scan on knowledge_chunks  (cost=0.00..45.00 rows=534 width=32) (actual time=0.100..2.900 rows=534 loops=1)",
+	}
+	got := findScanPlanNode(lines, "Index Scan", "Bitmap Index Scan", "Seq Scan")
+	assert.Contains(t, got, "Seq Scan on knowledge_chunks")
+	assert.NotContains(t, got, "coupons")
+}

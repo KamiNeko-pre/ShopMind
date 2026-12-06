@@ -60,6 +60,7 @@ type E4SpotcheckReport struct {
 	CodeCommit              string            `json:"code_commit"`
 	GeneratedAt             string            `json:"generated_at_utc"`
 	CommandArgs             []string          `json:"command_args"`
+	InvalidObservations     int               `json:"invalid_observations"`
 	Seed                    int64             `json:"seed"`
 	TotalDatasetTasks       int               `json:"total_dataset_tasks"`
 	TotalParameterizedTasks int               `json:"total_parameterized_tasks"`

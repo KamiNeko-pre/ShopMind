@@ -288,14 +288,37 @@ func RunE6Scale(ctx context.Context, cfg Config, scaleRows int) (*E6ScaleReport,
 	}
 
 	// Pick realistic review_pros_cons query for FTS/Vector EXPLAIN (with real WHERE deleted_at IS NULL AND source_type IN ('product','review')).
+	// Prefer a review_pros_cons query whose selective TSQuery returns >0 rows so EXPLAIN reflects an actual non-empty selective hit (and never hides an OR fallback).
 	vectorSampleQuery := queries[0].Query
 	ftsSampleQuery := queries[0].Query
+	firstReviewQuery := ""
 	for _, q := range queries {
-		if q.Bucket == "review_pros_cons" && len(rag.TokenizeQuery(q.Query)) > 0 {
+		if q.Bucket != "review_pros_cons" || len(rag.TokenizeQuery(q.Query)) == 0 {
+			continue
+		}
+		if firstReviewQuery == "" {
+			firstReviewQuery = q.Query
+		}
+		sel := rag.BuildSelectiveTSQuery(q.Query)
+		if sel == "" {
+			continue
+		}
+		var cnt int64
+		if qErr := sqlDB.QueryRowContext(ctx, `
+			SELECT COUNT(*)
+			FROM knowledge_chunks
+			WHERE deleted_at IS NULL
+			  AND source_type IN ('product', 'review')
+			  AND tsv @@ to_tsquery('simple', $1)
+		`, sel).Scan(&cnt); qErr == nil && cnt > 0 {
 			vectorSampleQuery = q.Query
 			ftsSampleQuery = q.Query
 			break
 		}
+	}
+	if ftsSampleQuery == queries[0].Query && firstReviewQuery != "" {
+		vectorSampleQuery = firstReviewQuery
+		ftsSampleQuery = firstReviewQuery
 	}
 
 	cachedEmb := &cachedVectorEmbedder{vecs: liveEmb.cache}
@@ -1088,6 +1111,29 @@ func runPG16ScaleExplainSuite(
 	ftsNode := findScanPlanNode(ftsLines, "Bitmap Index Scan", "Index Scan", "Seq Scan")
 	ftsAfterGINRows := parseExplainGINCandidateRows(ftsLines)
 
+	// If the selective query returned 0 rows and differs from OR fallback, also run & account for the production OR fallback EXPLAIN.
+	var ftsFallbackJoined string
+	if ftsAfterGINRows == 0 && selTSQuery != orTSQuery {
+		if fbLines, fbErr := queryExplainLines(ctx, sqlDB, `
+			EXPLAIN (ANALYZE, BUFFERS)
+			SELECT id, ts_rank('{0.1,0.2,0.4,0.8}', tsv, to_tsquery('simple', $1)) AS fts_score
+			FROM knowledge_chunks
+			WHERE deleted_at IS NULL
+			  AND source_type IN ('product', 'review')
+			  AND tsv @@ to_tsquery('simple', $1)
+			ORDER BY fts_score DESC, id ASC
+			LIMIT $2
+		`, orTSQuery, 20); fbErr == nil {
+			ftsFallbackJoined = strings.Join(fbLines, "\n")
+			ftsExecMS += parseExplainExecutionMS(fbLines)
+			fbHit, fbRead := parseExplainTopBuffers(fbLines)
+			ftsBufHit += fbHit
+			ftsBufRead += fbRead
+			ftsAfterGINRows = parseExplainGINCandidateRows(fbLines)
+			ftsNode = findScanPlanNode(fbLines, "Bitmap Index Scan", "Index Scan", "Seq Scan")
+		}
+	}
+
 	speedup := 0.0
 	if hnswExecMS > 0 {
 		speedup = round2(seqExecMS / hnswExecMS)
@@ -1109,6 +1155,10 @@ func runPG16ScaleExplainSuite(
 
 	b.WriteString(fmt.Sprintf("## 4. 50k FTS After Fix (Production Selective + ts_rank, query=%s, tsquery=%s)\n", ftsSampleQuery, selTSQuery))
 	b.WriteString(ftsJoined + "\n")
+	if ftsFallbackJoined != "" {
+		b.WriteString(fmt.Sprintf("\n## 4b. 50k FTS Production OR Fallback (triggered on 0 selective hits, tsquery=%s)\n", orTSQuery))
+		b.WriteString(ftsFallbackJoined + "\n")
+	}
 
 	stats := E6ScaleExplainStats{
 		PredicateFilter:         predicateLabel,
@@ -1222,6 +1272,15 @@ func parseExplainTopBuffers(lines []string) (hit int64, read int64) {
 }
 
 func findScanPlanNode(lines []string, keywords ...string) string {
+	// Prefer scan nodes operating directly on knowledge_chunks (avoiding auxiliary InitPlan/subquery scans on coupons).
+	for _, kw := range keywords {
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if strings.Contains(trimmed, kw) && strings.Contains(trimmed, "knowledge_chunks") {
+				return trimmed
+			}
+		}
+	}
 	for _, kw := range keywords {
 		for _, line := range lines {
 			trimmed := strings.TrimSpace(line)
