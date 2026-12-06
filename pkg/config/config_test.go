@@ -58,12 +58,14 @@ func TestLoadConfig_OverridesFromEnv(t *testing.T) {
 	t.Setenv("cors_allowed_origins", "https://example.com")
 	t.Setenv("rate_limit_requests", "250")
 	t.Setenv("rate_limit_window_seconds", "30")
+	t.Setenv("EMBEDDING_DIMENSIONS", "1536")
 
 	cfg := LoadConfig()
 
 	assert.Equal(t, "https://example.com", cfg.CORSAllowedOrigins)
 	assert.Equal(t, 250, cfg.RateLimitRequests)
 	assert.Equal(t, 30, cfg.RateLimitWindowSeconds)
+	assert.Equal(t, 1536, cfg.EmbeddingDimensions)
 }
 
 func TestGetConfig_ReturnsSingleton(t *testing.T) {
@@ -106,6 +108,7 @@ func TestWithAgentDefaults_ZeroSchema(t *testing.T) {
 	assert.Equal(t, "", got.EmbeddingBaseURL)
 	assert.Equal(t, "", got.EmbeddingAPIKey)
 	assert.Equal(t, "text-embedding-3-small", got.EmbeddingModel)
+	assert.Equal(t, 512, got.EmbeddingDimensions)
 
 	assert.Equal(t, 8, got.AgentMaxSteps)
 	assert.Equal(t, 2, got.AgentRepeatToolLimit)
@@ -134,11 +137,13 @@ func TestWithAgentDefaults_ZeroSchema(t *testing.T) {
 		LLMMaxRetriesPerProvider: -1,
 		AgentMaxSteps:            -3,
 		RAGHNSWEfSearch:          -10,
+		EmbeddingDimensions:      -512,
 	}
 	gotNoRetry := WithAgentDefaults(&noRetry)
 	assert.Equal(t, -1, gotNoRetry.LLMMaxRetriesPerProvider)
 	assert.Equal(t, 8, gotNoRetry.AgentMaxSteps)
 	assert.Equal(t, 64, gotNoRetry.RAGHNSWEfSearch)
+	assert.Equal(t, 512, gotNoRetry.EmbeddingDimensions)
 
 	invalidNegRetry := Schema{LLMMaxRetriesPerProvider: -2}
 	assert.Equal(t, 1, WithAgentDefaults(&invalidNegRetry).LLMMaxRetriesPerProvider)
@@ -156,6 +161,7 @@ func TestWithAgentDefaults_ZeroSchema(t *testing.T) {
 		EmbeddingBaseURL:         "https://embed.example.com/v1",
 		EmbeddingAPIKey:          "sk-embed",
 		EmbeddingModel:           "text-embedding-3-large",
+		EmbeddingDimensions:      1536,
 		AgentMaxSteps:            12,
 		AgentRepeatToolLimit:     4,
 		AgentMaxSchemaRetries:    3,

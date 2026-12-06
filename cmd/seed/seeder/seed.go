@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,11 +21,12 @@ import (
 
 // Options configures optional embedding generation during seeding.
 type Options struct {
-	EmbeddingBaseURL string
-	EmbeddingAPIKey  string
-	EmbeddingModel   string
-	SkipEmbeddings   bool
-	HTTPClient       *http.Client
+	EmbeddingBaseURL    string
+	EmbeddingAPIKey     string
+	EmbeddingModel      string
+	EmbeddingDimensions int
+	SkipEmbeddings      bool
+	HTTPClient          *http.Client
 }
 
 // Stats summarizes the deterministic seed dataset processed by Run.
@@ -105,7 +107,7 @@ func Run(ctx context.Context, db dbs.Database, opts Options) (*Stats, error) {
 		if err := upsertOrders(gormDB, orders); err != nil {
 			return err
 		}
-		if err := upsertKnowledgeChunks(gormDB, txChunks); err != nil {
+		if err := annotateSeedKnowledgeChunks(gormDB, txChunks); err != nil {
 			return err
 		}
 		return nil
@@ -114,7 +116,7 @@ func Run(ctx context.Context, db dbs.Database, opts Options) (*Stats, error) {
 	}
 
 	if !opts.SkipEmbeddings && strings.TrimSpace(opts.EmbeddingAPIKey) != "" && strings.TrimSpace(opts.EmbeddingBaseURL) != "" {
-		n, err := populateMissingEmbeddings(ctx, db, opts)
+		n, err := PopulateMissingEmbeddings(ctx, db, opts)
 		if err != nil {
 			return nil, fmt.Errorf("populate embeddings: %w", err)
 		}
@@ -329,28 +331,17 @@ func upsertOrders(db *gorm.DB, orders []OrderSeed) error {
 	return nil
 }
 
-func upsertKnowledgeChunks(db *gorm.DB, chunks []knowledgeChunkSeed) error {
+// The catalog triggers own live content. Apply seed-specific annotations only to matching rows.
+func annotateSeedKnowledgeChunks(db *gorm.DB, chunks []knowledgeChunkSeed) error {
 	for _, ch := range chunks {
 		if err := db.Exec(`
-			INSERT INTO knowledge_chunks (
-				id, source_type, source_id, product_id, sku_code,
-				title, content, search_text, metadata_json, created_at, updated_at
-			)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, NOW(), NOW())
-			ON CONFLICT (source_type, source_id) WHERE deleted_at IS NULL
-			DO UPDATE SET
-				product_id = EXCLUDED.product_id,
-				sku_code = EXCLUDED.sku_code,
-				title = EXCLUDED.title,
-				content = EXCLUDED.content,
-				search_text = EXCLUDED.search_text,
-				metadata_json = EXCLUDED.metadata_json,
-				updated_at = NOW()
-			WHERE (knowledge_chunks.product_id, knowledge_chunks.sku_code, knowledge_chunks.title, knowledge_chunks.content, knowledge_chunks.search_text, knowledge_chunks.metadata_json)
-			      IS DISTINCT FROM
-			      (EXCLUDED.product_id, EXCLUDED.sku_code, EXCLUDED.title, EXCLUDED.content, EXCLUDED.search_text, EXCLUDED.metadata_json)
-		`, ch.ID, ch.SourceType, ch.SourceID, ch.ProductID, ch.SKUCode, ch.Title, ch.Content, ch.SearchText, ch.MetadataJSON).Error; err != nil {
-			return fmt.Errorf("upsert knowledge chunk %s: %w", ch.ID, err)
+			UPDATE knowledge_chunks
+			SET metadata_json = ?::jsonb || metadata_json, updated_at = NOW()
+			WHERE source_type = ? AND source_id = ? AND deleted_at IS NULL
+			  AND (source_type <> 'review' OR content = ?)
+			  AND metadata_json IS DISTINCT FROM (?::jsonb || metadata_json)
+		`, ch.MetadataJSON, ch.SourceType, ch.SourceID, ch.Content, ch.MetadataJSON).Error; err != nil {
+			return fmt.Errorf("annotate knowledge chunk %s: %w", ch.ID, err)
 		}
 	}
 	return nil
@@ -437,14 +428,7 @@ func buildKnowledgeChunks(
 	}
 
 	for _, c := range coupons {
-		var desc string
-		if c.DiscountType == "fixed" {
-			desc = fmt.Sprintf("Coupon %s: $%.2f off orders >= $%.2f (max_usage=%d, expires=%s)",
-				c.Code, c.DiscountValue, c.MinOrderAmount, c.MaxUsage, c.ExpiresAt.Format(time.RFC3339))
-		} else {
-			desc = fmt.Sprintf("Coupon %s: %.0f%% off orders >= $%.2f (max_usage=%d, expires=%s)",
-				c.Code, c.DiscountValue, c.MinOrderAmount, c.MaxUsage, c.ExpiresAt.Format(time.RFC3339))
-		}
+		desc := formatBilingualCouponDescription(c)
 		metaBytes, err := json.Marshal(map[string]any{
 			"code":                   c.Code,
 			"discount_type":          c.DiscountType,
@@ -473,6 +457,68 @@ func buildKnowledgeChunks(
 	return chunks, nil
 }
 
+// formatBilingualCouponDescription mirrors migrations/0009_bilingual_coupon_rag_projection.up.sql
+// so seed chunk builders and PostgreSQL trigger projections stay consistent.
+func formatBilingualCouponDescription(c CouponSeed) string {
+	expiresISO := "never"
+	if !c.ExpiresAt.IsZero() {
+		expiresISO = c.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	var enDesc string
+	if c.DiscountType == "fixed" {
+		enDesc = fmt.Sprintf("Coupon %s: $%.2f off orders >= $%.2f (max_usage=%d, expires=%s)",
+			c.Code, c.DiscountValue, c.MinOrderAmount, c.MaxUsage, expiresISO)
+	} else {
+		enDesc = fmt.Sprintf("Coupon %s: %.0f%% off orders >= $%.2f (max_usage=%d, expires=%s)",
+			c.Code, c.DiscountValue, c.MinOrderAmount, c.MaxUsage, expiresISO)
+	}
+
+	minInt := int(math.Round(c.MinOrderAmount))
+	discInt := int(math.Round(c.DiscountValue))
+
+	thresholdZH := "无最低消费门槛"
+	if minInt > 0 {
+		thresholdZH = fmt.Sprintf("满%d美元", minInt)
+	}
+
+	var discountZH string
+	if c.DiscountType == "fixed" {
+		discountZH = fmt.Sprintf("立减%d美元", discInt)
+	} else {
+		digits := []string{"零", "一", "二", "三", "四", "五", "六", "七", "八", "九"}
+		fold := 100 - discInt
+		if fold > 0 && fold < 100 {
+			var foldZH string
+			if fold%10 == 0 {
+				foldZH = digits[fold/10] + "折"
+			} else {
+				foldZH = digits[fold/10] + digits[fold%10] + "折"
+			}
+			discountZH = fmt.Sprintf("享%s（减免%d%%）", foldZH, discInt)
+		} else {
+			discountZH = fmt.Sprintf("减免%d%%", discInt)
+		}
+	}
+
+	var usageZH string
+	switch {
+	case c.MaxUsage == 1:
+		usageZH = "限用1次"
+	case c.MaxUsage > 1:
+		usageZH = fmt.Sprintf("可用%d次", c.MaxUsage)
+	default:
+		usageZH = "不限使用次数"
+	}
+
+	expiryZH := "长期有效"
+	if !c.ExpiresAt.IsZero() {
+		expiryZH = fmt.Sprintf("有效期至%s", c.ExpiresAt.UTC().Format("2006-01-02"))
+	}
+
+	return fmt.Sprintf("%s | 中文规则：%s%s，%s，%s",
+		enDesc, thresholdZH, discountZH, usageZH, expiryZH)
+}
+
 type pendingEmbeddingRow struct {
 	ID      string
 	Title   string
@@ -491,7 +537,11 @@ type embeddingResponse struct {
 	} `json:"data"`
 }
 
-func populateMissingEmbeddings(ctx context.Context, db dbs.Database, opts Options) (int, error) {
+// PopulateMissingEmbeddings refreshes catalog vectors without reseeding business records.
+func PopulateMissingEmbeddings(ctx context.Context, db dbs.Database, opts Options) (int, error) {
+	if db == nil || strings.TrimSpace(opts.EmbeddingBaseURL) == "" || strings.TrimSpace(opts.EmbeddingAPIKey) == "" {
+		return 0, errors.New("embedding refresh requires a database, base URL, and API key")
+	}
 	var rows []pendingEmbeddingRow
 	if err := db.GetDB().WithContext(ctx).Raw(`
 		SELECT id, title, content
@@ -508,6 +558,10 @@ func populateMissingEmbeddings(ctx context.Context, db dbs.Database, opts Option
 	modelName := strings.TrimSpace(opts.EmbeddingModel)
 	if modelName == "" {
 		modelName = DefaultEmbeddingModel
+	}
+	expectedDims := opts.EmbeddingDimensions
+	if expectedDims <= 0 {
+		expectedDims = ExpectedEmbeddingDims
 	}
 	baseURL := strings.TrimRight(strings.TrimSpace(opts.EmbeddingBaseURL), "/")
 	endpoint := baseURL + "/embeddings"
@@ -529,28 +583,31 @@ func populateMissingEmbeddings(ctx context.Context, db dbs.Database, opts Option
 			inputs[i] = r.Title + "\n" + r.Content
 		}
 
-		vectors, err := fetchEmbeddingsBatch(ctx, client, endpoint, opts.EmbeddingAPIKey, modelName, inputs)
+		vectors, err := fetchEmbeddingsBatch(ctx, client, endpoint, opts.EmbeddingAPIKey, modelName, expectedDims, inputs)
 		if err != nil {
 			return updated, err
 		}
 
+		var batchUpdated int64
 		if err := db.RunInTx(ctx, func(txDB dbs.Database) error {
 			tx := txDB.GetDB().WithContext(ctx)
 			for i, r := range batch {
 				vecStr := formatVectorLiteral(vectors[i])
-				if err := tx.Exec(`
+				result := tx.Exec(`
 					UPDATE knowledge_chunks
 					SET embedding = ?::vector, updated_at = NOW()
-					WHERE id = ?
-				`, vecStr, r.ID).Error; err != nil {
-					return fmt.Errorf("update embedding for chunk %s: %w", r.ID, err)
+					WHERE id = ? AND deleted_at IS NULL AND embedding IS NULL AND title = ? AND content = ?
+				`, vecStr, r.ID, r.Title, r.Content)
+				if result.Error != nil {
+					return fmt.Errorf("update embedding for chunk %s: %w", r.ID, result.Error)
 				}
+				batchUpdated += result.RowsAffected
 			}
 			return nil
 		}); err != nil {
 			return updated, err
 		}
-		updated += len(batch)
+		updated += int(batchUpdated)
 	}
 
 	return updated, nil
@@ -560,8 +617,12 @@ func fetchEmbeddingsBatch(
 	ctx context.Context,
 	client *http.Client,
 	endpoint, apiKey, modelName string,
+	expectedDims int,
 	inputs []string,
 ) ([][]float32, error) {
+	if expectedDims <= 0 {
+		expectedDims = ExpectedEmbeddingDims
+	}
 	reqPayload, err := json.Marshal(embeddingRequest{
 		Model: modelName,
 		Input: inputs,
@@ -604,8 +665,8 @@ func fetchEmbeddingsBatch(
 		if item.Index < 0 || item.Index >= len(inputs) {
 			return nil, fmt.Errorf("embedding response index out of range: %d", item.Index)
 		}
-		if len(item.Embedding) != ExpectedEmbeddingDims {
-			return nil, fmt.Errorf("embedding vector at index %d has %d dims, want %d", item.Index, len(item.Embedding), ExpectedEmbeddingDims)
+		if len(item.Embedding) != expectedDims {
+			return nil, fmt.Errorf("embedding vector at index %d has %d dims, want %d", item.Index, len(item.Embedding), expectedDims)
 		}
 		vectors[item.Index] = item.Embedding
 	}

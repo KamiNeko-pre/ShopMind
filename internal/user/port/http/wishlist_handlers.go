@@ -26,7 +26,7 @@ func (h *WishlistHandler) GetWishlist(c *gin.Context) {
 		apperror.ErrUnauthorized.HTTPError(c)
 		return
 	}
-	items, err := h.service.GetWishlist(c, userID)
+	items, err := h.service.GetWishlist(c.Request.Context(), userID)
 	if err != nil {
 		logger.Error("Failed to get wishlist: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -46,7 +46,7 @@ func (h *WishlistHandler) AddProduct(c *gin.Context) {
 		apperror.Wrap(apperror.ErrBadRequest, err).HTTPError(c)
 		return
 	}
-	if err := h.service.AddProduct(c, userID, &req); err != nil {
+	if err := h.service.AddProduct(c.Request.Context(), userID, &req); err != nil {
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
 		return
 	}
@@ -64,7 +64,7 @@ func (h *WishlistHandler) RemoveProduct(c *gin.Context) {
 		apperror.WrapMessage(apperror.ErrBadRequest, nil, "Missing product ID").HTTPError(c)
 		return
 	}
-	if err := h.service.RemoveProduct(c, userID, productID); err != nil {
+	if err := h.service.RemoveProduct(c.Request.Context(), userID, productID); err != nil {
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
 		return
 	}

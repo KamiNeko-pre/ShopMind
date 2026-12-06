@@ -43,17 +43,6 @@ const PROPOSAL_STATUS_OPTIONS = [
   { value: 'all', label: 'All Statuses' },
 ]
 
-function generateIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0
-    const v = c === 'x' ? r : (r & 0x3) | 0x8
-    return v.toString(16)
-  })
-}
-
 function extractApiError(err: unknown): { status?: number; code?: string; message: string } {
   const axiosErr = err as {
     response?: {
@@ -343,8 +332,7 @@ export default function AdminAgentApprovalsPage() {
   })
 
   const handleApprove = (proposalId: string) => {
-    const idempotencyKey = generateIdempotencyKey()
-    approveMutation.mutate({ id: proposalId, idempotencyKey })
+    approveMutation.mutate({ id: proposalId, idempotencyKey: `confirm:${proposalId}` })
   }
 
   const handleRejectSubmit = (proposalId: string) => {

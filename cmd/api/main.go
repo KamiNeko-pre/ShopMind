@@ -12,12 +12,15 @@ import (
 
 	orderRepository "goshop/internal/order/repository"
 	orderService "goshop/internal/order/service"
+	paymentRepository "goshop/internal/payment/repository"
+	paymentService "goshop/internal/payment/service"
 	grpcServer "goshop/internal/server/grpc"
 	httpServer "goshop/internal/server/http"
 	"goshop/pkg/config"
 	"goshop/pkg/dbs"
 	"goshop/pkg/eventbus"
 	"goshop/pkg/notification"
+	"goshop/pkg/payment/stripe"
 	"goshop/pkg/redis"
 )
 
@@ -85,6 +88,10 @@ func main() {
 	sweeperCtx, sweeperCancel := context.WithCancel(context.Background())
 	defer sweeperCancel()
 	go runReservationSweeper(sweeperCtx, validator, db)
+	if cfg.StripeSecretKey != "" {
+		provider := stripe.NewProvider(stripe.Config{SecretKey: cfg.StripeSecretKey, APIBase: cfg.StripeAPIBase})
+		go paymentService.RunRefundWorker(sweeperCtx, paymentRepository.NewRefundRepository(db), provider)
+	}
 
 	// Wait for interrupt signal
 	quit := make(chan os.Signal, 1)

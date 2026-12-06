@@ -61,11 +61,11 @@ type fakeReadOnlyTool struct {
 	calls []json.RawMessage
 }
 
-func (f *fakeReadOnlyTool) Name() string               { return f.name }
-func (f *fakeReadOnlyTool) Description() string        { return "fake read-only tool" }
+func (f *fakeReadOnlyTool) Name() string                { return f.name }
+func (f *fakeReadOnlyTool) Description() string         { return "fake read-only tool" }
 func (f *fakeReadOnlyTool) InputSchema() map[string]any { return f.schema }
-func (f *fakeReadOnlyTool) AllowedRoles() []string     { return f.roles }
-func (f *fakeReadOnlyTool) IsReadOnly() bool           { return true }
+func (f *fakeReadOnlyTool) AllowedRoles() []string      { return f.roles }
+func (f *fakeReadOnlyTool) IsReadOnly() bool            { return true }
 func (f *fakeReadOnlyTool) Execute(ctx context.Context, tctx tools.ToolContext, args json.RawMessage) (*tools.ToolResult, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, append([]byte(nil), args...))
@@ -286,6 +286,38 @@ func TestRunner_MultiStepReadOnlyToAnswer(t *testing.T) {
 	require.Equal(t, []EventType{
 		EventDelta, EventToolCall, EventToolResult, EventDelta, EventDelta, EventDone,
 	}, eventTypes)
+}
+
+func TestRunner_RejectsIncompleteModelTurn(t *testing.T) {
+	for _, finishReason := range []string{"length", "content_filter", ""} {
+		t.Run("reason="+finishReason, func(t *testing.T) {
+			reg := tools.NewRegistry()
+			tool := &fakeReadOnlyTool{name: "search_catalog", schema: searchSchema(), roles: []string{tools.RoleCustomer}}
+			require.NoError(t, reg.RegisterReadOnly(tool))
+			client := &mockChatClient{configured: true, streamFn: func(_ context.Context, _ int, _ llm.ChatRequest) (<-chan llm.StreamEvent, error) {
+				events := []llm.StreamEvent{{Type: llm.StreamEventDelta, Delta: "partial"}}
+				if finishReason != "" {
+					events = append(events, llm.StreamEvent{Type: llm.StreamEventDone, FinishReason: finishReason})
+				} else {
+					events = append(events, llm.StreamEvent{Type: llm.StreamEventToolCall, ToolCalls: []llm.ToolCall{{
+						ID: "partial", Function: llm.FunctionCall{Name: "search_catalog", Arguments: `{"query":"mouse"}`},
+					}}})
+				}
+				return streamEvents(events...), nil
+			}}
+			var emitted []Event
+			res, err := NewRunner(client, reg, config.Schema{}).Run(context.Background(), RunRequest{
+				ActorRole: tools.RoleCustomer,
+				OnEvent:   func(ev Event) { emitted = append(emitted, ev) },
+			})
+			require.Error(t, err)
+			require.Equal(t, StatusError, res.FinalStatus)
+			require.Empty(t, res.NewMessages)
+			require.Zero(t, tool.callCount())
+			require.NotEmpty(t, emitted)
+			require.Equal(t, EventError, emitted[len(emitted)-1].Type)
+		})
+	}
 }
 
 func TestRunner_ProposalToolSuspendsImmediately(t *testing.T) {

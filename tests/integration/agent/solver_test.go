@@ -14,9 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"goshop/cmd/seed/seeder"
+	"goshop/internal/agent/model"
+	agentRepo "goshop/internal/agent/repository"
 	"goshop/internal/agent/solver"
+	"goshop/internal/agent/tools"
 	orderRepo "goshop/internal/order/repository"
 	orderSvc "goshop/internal/order/service"
+	"goshop/pkg/config"
 	"goshop/pkg/dbs"
 	"goshop/tests/testutil"
 )
@@ -311,4 +315,108 @@ func TestSolver_FiveBudgetsExactCouponParityAnd409Replan(t *testing.T) {
 		})
 		require.ErrorIs(t, err, solver.ErrNoSubstituteWithinConstraints)
 	})
+}
+
+func TestPGCatalogReader_ReviewSummaryFiltersAvoidKeywordsInPG16(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.StartPostgres(ctx, t)
+	require.NoError(t, testutil.ApplyMigrations(db))
+
+	_, err := seeder.Run(ctx, db, seeder.Options{SkipEmbeddings: true})
+	require.NoError(t, err)
+
+	pgCatalog := tools.NewPGCatalogReader(db)
+	couponSvc := orderSvc.NewCouponService(validation.New(), orderRepo.NewCouponRepository(db))
+	bundleSolver, err := solver.NewSolver(solver.SolverConfig{MaxBundleLines: 5}, pgCatalog, couponSvc)
+	require.NoError(t, err)
+
+	// 1. Real seeded reviews are aggregated into ReviewSummary on GetProductByID and ListProductsByCategory.
+	xm5, err := pgCatalog.GetProductByID(ctx, "prod-004")
+	require.NoError(t, err)
+	assert.Contains(t, xm5.ReviewSummary, "闷耳")
+
+	var narrowShoeID string
+	require.NoError(t, db.GetDB().WithContext(ctx).Raw(`
+		SELECT r.product_id
+		FROM reviews r
+		JOIN products p ON p.id = r.product_id
+		WHERE p.category_id = 'cat-sports' AND r.deleted_at IS NULL AND r.comment LIKE '%偏窄%'
+		ORDER BY r.product_id ASC
+		LIMIT 1
+	`).Scan(&narrowShoeID).Error)
+	require.NotEmpty(t, narrowShoeID)
+
+	narrowShoes, err := pgCatalog.GetProductByID(ctx, narrowShoeID)
+	require.NoError(t, err)
+	assert.Contains(t, narrowShoes.ReviewSummary, "偏窄")
+
+	elecList, err := pgCatalog.ListProductsByCategory(ctx, "cat-electronics")
+	require.NoError(t, err)
+	var foundXM5 bool
+	for _, p := range elecList {
+		if p.ID == "prod-004" {
+			foundXM5 = true
+			assert.Contains(t, p.ReviewSummary, "闷耳")
+		}
+	}
+	assert.True(t, foundXM5)
+
+	// 2. Soft-deleted reviews must be excluded from ReviewSummary.
+	require.NoError(t, db.GetDB().WithContext(ctx).Exec(`
+		INSERT INTO reviews (id, user_id, product_id, rating, comment, created_at, updated_at, deleted_at)
+		VALUES ('rev-softdel-test', 'user-customer', 'prod-039', 2, '测试软删除避雷词', NOW(), NOW(), NOW())
+	`).Error)
+	p39, err := pgCatalog.GetProductByID(ctx, "prod-039")
+	require.NoError(t, err)
+	assert.NotContains(t, p39.ReviewSummary, "测试软删除避雷词")
+
+	// 3. Solver filters out products whose non-deleted reviews match avoid_keywords (reported + sibling cases),
+	// while keeping the product selectable when avoid_keywords is empty (counterexample).
+	solBlockedXM5, err := bundleSolver.SolveOptimalBundle(ctx, solver.BundleInput{
+		UserID: "user-customer",
+		Budget: 500,
+		Slots: []solver.BundleSlot{
+			{SlotName: "elec", CategoryID: "cat-electronics", CandidateProductIDs: []string{"prod-004"}},
+		},
+		AvoidKeywords: []string{"闷耳"},
+	})
+	require.ErrorIs(t, err, solver.ErrNoFeasibleBundle)
+	assert.Nil(t, solBlockedXM5)
+
+	solBlockedShoes, err := bundleSolver.SolveOptimalBundle(ctx, solver.BundleInput{
+		UserID: "user-customer",
+		Budget: 500,
+		Slots: []solver.BundleSlot{
+			{SlotName: "sports", CategoryID: "cat-sports", CandidateProductIDs: []string{narrowShoeID}},
+		},
+		AvoidKeywords: []string{"偏窄"},
+	})
+	require.ErrorIs(t, err, solver.ErrNoFeasibleBundle)
+	assert.Nil(t, solBlockedShoes)
+
+	solCounterexample, err := bundleSolver.SolveOptimalBundle(ctx, solver.BundleInput{
+		UserID: "user-customer",
+		Budget: 500,
+		Slots: []solver.BundleSlot{
+			{SlotName: "elec", CategoryID: "cat-electronics", CandidateProductIDs: []string{"prod-004"}},
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, solCounterexample.Lines, 1)
+	assert.Equal(t, "prod-004", solCounterexample.Lines[0].ProductID)
+
+	// 4. ProposePlaceOrderTool also enforces avoid_keywords against real PG16 review_summary.
+	sessRepo := agentRepo.NewSessionRepository(db)
+	propRepo := agentRepo.NewProposalRepository(db)
+	sess := &model.AgentSession{UserID: "user-customer", Role: tools.RoleCustomer, Scene: model.SessionScenePrePurchase}
+	require.NoError(t, sessRepo.Create(ctx, sess))
+
+	placeTool := tools.NewProposePlaceOrderTool(config.Schema{}, pgCatalog, couponSvc, propRepo)
+	_, err = placeTool.Propose(ctx, tools.ToolContext{
+		ActorUserID: "user-customer",
+		ActorRole:   tools.RoleCustomer,
+		SessionID:   sess.ID,
+	}, []byte(`{"lines":[{"product_id":"prod-004","quantity":1}],"avoid_keywords":["闷耳"]}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "keyword constraints")
 }

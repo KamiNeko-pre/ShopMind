@@ -1,0 +1,3 @@
+ALTER TABLE orders
+    ADD COLUMN IF NOT EXISTS shipping_address text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT '';

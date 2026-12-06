@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"gorm.io/gorm/clause"
+
 	"goshop/internal/order/model"
 	"goshop/pkg/dbs"
 )
@@ -33,7 +35,11 @@ func (r *reservationRepo) CreateMany(ctx context.Context, items []*model.StockRe
 }
 
 func (r *reservationRepo) FindActiveByOrderID(ctx context.Context, orderID string) ([]*model.StockReservation, error) {
-	return r.findByOrderIDAndStatus(ctx, orderID, model.ReservationStatusActive)
+	var rows []*model.StockReservation
+	err := r.db.GetDB().WithContext(ctx).
+		Where("order_id = ? AND status = ?", orderID, model.ReservationStatusActive).
+		Order("id ASC").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&rows).Error
+	return rows, err
 }
 
 func (r *reservationRepo) FindCommittedByOrderID(ctx context.Context, orderID string) ([]*model.StockReservation, error) {

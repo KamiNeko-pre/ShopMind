@@ -528,10 +528,7 @@ func filterSlotCandidates(
 		if p.AvailableStock() < qty {
 			continue
 		}
-		if minRating > 0 && p.AvgRating < minRating {
-			continue
-		}
-		if matchesAvoidKeywords(p, avoidKeywords) {
+		if !matchesCatalogPreferences(p, minRating, avoidKeywords) {
 			continue
 		}
 		if maxUnitPrice > 0 && p.Price > maxUnitPrice+priceEpsilon {
@@ -750,6 +747,15 @@ func normalizeKeywords(keywords []string) []string {
 		}
 	}
 	return out
+}
+
+// MatchesCatalogPreferences applies the same rating and keyword constraints used by bundle selection.
+func MatchesCatalogPreferences(product CatalogProduct, minRating float64, avoidKeywords []string) bool {
+	return matchesCatalogPreferences(product, minRating, normalizeKeywords(avoidKeywords))
+}
+
+func matchesCatalogPreferences(product CatalogProduct, minRating float64, normalizedKeywords []string) bool {
+	return !(minRating > 0 && product.AvgRating < minRating) && !matchesAvoidKeywords(product, normalizedKeywords)
 }
 
 func matchesAvoidKeywords(p CatalogProduct, keywords []string) bool {

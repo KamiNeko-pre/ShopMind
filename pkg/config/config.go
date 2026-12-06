@@ -3,6 +3,8 @@ package config
 import (
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/caarlos0/env"
@@ -90,6 +92,7 @@ type Schema struct {
 	EmbeddingBaseURL         string `env:"embedding_base_url"`
 	EmbeddingAPIKey          string `env:"embedding_api_key"`
 	EmbeddingModel           string `env:"embedding_model" envDefault:"text-embedding-3-small"`
+	EmbeddingDimensions      int    `env:"EMBEDDING_DIMENSIONS" envDefault:"512" yaml:"embedding_dimensions"`
 
 	// Agent loop & proposal bounds
 	AgentMaxSteps           int `env:"agent_max_steps" envDefault:"8"`
@@ -134,6 +137,14 @@ func LoadConfig() *Schema {
 		log.Fatalf("Error on parsing configuration file, error: %v", err)
 	}
 
+	if _, hasUpper := os.LookupEnv("EMBEDDING_DIMENSIONS"); !hasUpper {
+		if raw := strings.TrimSpace(os.Getenv("embedding_dimensions")); raw != "" {
+			if dims, err := strconv.Atoi(raw); err == nil {
+				cfg.EmbeddingDimensions = dims
+			}
+		}
+	}
+
 	return &cfg
 }
 
@@ -162,6 +173,9 @@ func WithAgentDefaults(cfg *Schema) Schema {
 	}
 	if out.EmbeddingModel == "" {
 		out.EmbeddingModel = "text-embedding-3-small"
+	}
+	if out.EmbeddingDimensions <= 0 {
+		out.EmbeddingDimensions = 512
 	}
 
 	if out.AgentMaxSteps <= 0 {

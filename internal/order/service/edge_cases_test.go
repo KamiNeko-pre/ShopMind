@@ -98,30 +98,29 @@ func TestPlaceOrder_NotifyHappy(t *testing.T) {
 
 func TestUpdateOrderStatus_GetOrderError(t *testing.T) {
 	svc, repo, _, _, _, _ := newEdgeFixture(t)
-	repo.On("GetOrderByID", mock.Anything, "o1", false).Return(nil, errors.New("not found")).Once()
-	_, err := svc.UpdateOrderStatus(context.Background(), "o1", model.OrderStatusPaid)
-	require.Error(t, err)
+	lookupErr := errors.New("not found")
+	repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").Return(nil, lookupErr).Once()
+	_, err := svc.UpdateOrderStatus(context.Background(), "o1", model.OrderStatusInProgress)
+	require.ErrorIs(t, err, lookupErr)
 }
 
 func TestUpdateOrderStatus_InvalidStatus(t *testing.T) {
-	svc, repo, _, _, _, _ := newEdgeFixture(t)
-	repo.On("GetOrderByID", mock.Anything, "o1", false).
-		Return(&model.Order{ID: "o1", Status: model.OrderStatusNew}, nil).Once()
+	svc, _, _, _, _, _ := newEdgeFixture(t)
 	_, err := svc.UpdateOrderStatus(context.Background(), "o1", model.OrderStatus("bogus"))
 	require.Error(t, err)
 }
 
 func TestUpdateOrderStatus_DisallowedTransition(t *testing.T) {
 	svc, repo, _, _, _, _ := newEdgeFixture(t)
-	repo.On("GetOrderByID", mock.Anything, "o1", false).
+	repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 		Return(&model.Order{ID: "o1", Status: model.OrderStatusDone}, nil).Once()
-	_, err := svc.UpdateOrderStatus(context.Background(), "o1", model.OrderStatusCancelled)
+	_, err := svc.UpdateOrderStatus(context.Background(), "o1", model.OrderStatusInProgress)
 	require.Error(t, err)
 }
 
 func TestUpdateOrderStatus_UpdateError(t *testing.T) {
 	svc, repo, _, _, _, _ := newEdgeFixture(t)
-	repo.On("GetOrderByID", mock.Anything, "o1", false).
+	repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 		Return(&model.Order{ID: "o1", Status: model.OrderStatusPaid}, nil).Once()
 	repo.On("UpdateOrder", mock.Anything, mock.Anything).Return(errors.New("db")).Once()
 	_, err := svc.UpdateOrderStatus(context.Background(), "o1", model.OrderStatusInProgress)

@@ -7,8 +7,10 @@ import type {
 } from '@/types'
 
 export const ordersApi = {
-  createOrder: async (data: CreateOrderRequest): Promise<Order> => {
-    const response = await apiClient.post('/orders', data)
+  createOrder: async (data: CreateOrderRequest, idempotencyKey?: string): Promise<Order> => {
+    const response = await apiClient.post('/orders', data, {
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    })
     return response.data.result
   },
 
@@ -47,5 +49,9 @@ export const ordersApi = {
       params: { status },
     })
     return response.data.result
+  },
+
+  resolveRefund: async (orderId: string, refundId: string, reference: string): Promise<void> => {
+    await apiClient.put(`/admin/orders/${orderId}/refunds/${refundId}/resolution`, { reference })
   },
 }

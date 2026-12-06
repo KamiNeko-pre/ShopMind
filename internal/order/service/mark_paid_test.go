@@ -152,13 +152,12 @@ func TestMarkOrderPaid_IdempotentOnAlreadyPaid(t *testing.T) {
 	require.Equal(t, model.OrderStatusPaid, got.Status)
 }
 
-func TestMarkOrderPaid_RejectsCancelledOrFailed(t *testing.T) {
+func TestMarkOrderPaid_RejectsCancelledOrFulfilmentStates(t *testing.T) {
 	tests := []struct {
 		name   string
 		status model.OrderStatus
 	}{
 		{"cancelled", model.OrderStatusCancelled},
-		{"payment_failed", model.OrderStatusPaymentFailed},
 		{"in_progress", model.OrderStatusInProgress},
 		{"done", model.OrderStatusDone},
 	}
@@ -172,6 +171,23 @@ func TestMarkOrderPaid_RejectsCancelledOrFailed(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestMarkOrderPaid_RecoversFailedAttemptWithActiveReservation(t *testing.T) {
+	f := newMarkPaidFixture(t)
+	f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").Return(&model.Order{ID: "o1", Status: model.OrderStatusPaymentFailed}, nil).Once()
+	f.reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").Return([]*model.StockReservation{
+		{ID: "r1", OrderID: "o1", ProductID: "p1", Quantity: 1},
+	}, nil).Maybe()
+	f.productRepo.On("CommitReservation", mock.Anything, "p1", 1).Return(nil).Maybe()
+	f.reservRepo.On("UpdateStatus", mock.Anything, []string{"r1"}, model.ReservationStatusCommitted).Return(nil).Maybe()
+	f.repo.On("UpdateOrder", mock.Anything, mock.MatchedBy(func(o *model.Order) bool { return o.Status == model.OrderStatusPaid })).Return(nil).Maybe()
+	f.productRepo.On("GetProductByID", mock.Anything, "p1").Return(nil, errors.New("no low-stock snapshot")).Maybe()
+
+	order, err := f.svc.MarkOrderPaid(context.Background(), "o1")
+	require.NoError(t, err)
+	require.Equal(t, model.OrderStatusPaid, order.Status)
+	f.productRepo.AssertCalled(t, "CommitReservation", mock.Anything, "p1", 1)
 }
 
 func TestMarkOrderPaid_GetOrderError(t *testing.T) {

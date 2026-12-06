@@ -3,6 +3,7 @@ package http
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/quangdangfit/gocommon/logger"
@@ -31,6 +32,7 @@ func NewOrderHandler(service service.OrderService) *OrderHandler {
 //	@Produce	json
 //	@Security	ApiKeyAuth
 //	@Param		_	body		domain.PlaceOrderReq	true	"Body"
+//	@Param		Idempotency-Key	header	string	false	"Retry key for this checkout"
 //	@Success	200	{object}	domain.Order
 //	@Router		/api/v1/orders [post]
 func (a *OrderHandler) PlaceOrder(c *gin.Context) {
@@ -42,12 +44,13 @@ func (a *OrderHandler) PlaceOrder(c *gin.Context) {
 	}
 
 	req.UserID = c.GetString("userId")
+	req.IdempotencyKey = strings.TrimSpace(c.GetHeader("Idempotency-Key"))
 	if req.UserID == "" {
 		apperror.ErrUnauthorized.HTTPError(c)
 		return
 	}
 
-	order, err := a.service.PlaceOrder(c, &req)
+	order, err := a.service.PlaceOrder(c.Request.Context(), &req)
 	if err != nil {
 		var stockErr *service.InsufficientStockError
 		if errors.As(err, &stockErr) {
@@ -94,7 +97,7 @@ func (a *OrderHandler) GetOrders(c *gin.Context) {
 		return
 	}
 
-	orders, pagination, err := a.service.GetMyOrders(c, &req)
+	orders, pagination, err := a.service.GetMyOrders(c.Request.Context(), &req)
 	if err != nil {
 		logger.Error("Failed to get orders: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -124,7 +127,7 @@ func (a *OrderHandler) GetAdminOrders(c *gin.Context) {
 		return
 	}
 
-	orders, pagination, err := a.service.GetAllOrders(c, &req)
+	orders, pagination, err := a.service.GetAllOrders(c.Request.Context(), &req)
 	if err != nil {
 		logger.Error("Failed to get admin orders: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -132,7 +135,7 @@ func (a *OrderHandler) GetAdminOrders(c *gin.Context) {
 	}
 
 	response.JSON(c, http.StatusOK, domain.ListOrderRes{
-		Orders:     domain.OrdersFromModel(orders),
+		Orders:     domain.AdminOrdersFromModel(orders),
 		Pagination: pagination,
 	})
 }
@@ -159,7 +162,7 @@ func (a *OrderHandler) GetOrderByID(c *gin.Context) {
 		return
 	}
 
-	order, err := a.service.GetOrderForActor(c, orderId, userId, c.GetString("role"))
+	order, err := a.service.GetOrderForActor(c.Request.Context(), orderId, userId, c.GetString("role"))
 	if err != nil {
 		logger.Errorf("Failed to get order, id: %s, error: %s ", orderId, err)
 		apperror.ToHTTPError(c, err, http.StatusNotFound, apperror.ErrNotFound.Message)
@@ -191,7 +194,7 @@ func (a *OrderHandler) UpdateOrderStatus(c *gin.Context) {
 		return
 	}
 
-	order, err := a.service.UpdateOrderStatus(c, orderID, status)
+	order, err := a.service.UpdateOrderStatus(c.Request.Context(), orderID, status)
 	if err != nil {
 		logger.Errorf("Failed to update order status, id: %s, error: %s", orderID, err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -222,7 +225,7 @@ func (a *OrderHandler) CancelOrder(c *gin.Context) {
 		return
 	}
 
-	order, err := a.service.CancelOrder(c, orderID, userID)
+	order, err := a.service.CancelOrder(c.Request.Context(), orderID, userID)
 	if err != nil {
 		logger.Errorf("Failed to cancel order, id: %s, error: %s", orderID, err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")

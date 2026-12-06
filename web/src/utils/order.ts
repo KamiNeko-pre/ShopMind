@@ -1,4 +1,17 @@
-import type { Order, OrderStatus } from '@/types'
+import type { Order, OrderRefund, OrderStatus } from '@/types'
+
+export const REFUND_STATUS_LABELS: Record<OrderRefund['status'], string> = {
+  pending: 'Refund in progress',
+  succeeded: 'Refund sent',
+  failed: 'Refund failed',
+  resolved: 'Refund confirmed by support',
+}
+
+export function formatRefundAmount(refund: OrderRefund): string {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: refund.currency }).format(
+    refund.amount / 100
+  )
+}
 
 export const ORDER_STATUSES: readonly OrderStatus[] = [
   'new',

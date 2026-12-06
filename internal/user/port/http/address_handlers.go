@@ -26,7 +26,7 @@ func (h *AddressHandler) ListAddresses(c *gin.Context) {
 		apperror.ErrUnauthorized.HTTPError(c)
 		return
 	}
-	addresses, err := h.service.ListAddresses(c, userID)
+	addresses, err := h.service.ListAddresses(c.Request.Context(), userID)
 	if err != nil {
 		logger.Error("Failed to list addresses: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -46,7 +46,7 @@ func (h *AddressHandler) GetAddressByID(c *gin.Context) {
 		apperror.WrapMessage(apperror.ErrBadRequest, nil, "Missing address ID").HTTPError(c)
 		return
 	}
-	address, err := h.service.GetAddressByID(c, id, userID)
+	address, err := h.service.GetAddressByID(c.Request.Context(), id, userID)
 	if err != nil {
 		apperror.Wrap(apperror.ErrNotFound, err).HTTPError(c)
 		return
@@ -65,7 +65,7 @@ func (h *AddressHandler) CreateAddress(c *gin.Context) {
 		apperror.Wrap(apperror.ErrBadRequest, err).HTTPError(c)
 		return
 	}
-	address, err := h.service.Create(c, userID, &req)
+	address, err := h.service.Create(c.Request.Context(), userID, &req)
 	if err != nil {
 		logger.Error("Failed to create address: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -86,7 +86,7 @@ func (h *AddressHandler) UpdateAddress(c *gin.Context) {
 		apperror.Wrap(apperror.ErrBadRequest, err).HTTPError(c)
 		return
 	}
-	address, err := h.service.Update(c, id, userID, &req)
+	address, err := h.service.Update(c.Request.Context(), id, userID, &req)
 	if err != nil {
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
 		return
@@ -101,7 +101,7 @@ func (h *AddressHandler) DeleteAddress(c *gin.Context) {
 		return
 	}
 	id := c.Param("id")
-	if err := h.service.Delete(c, id, userID); err != nil {
+	if err := h.service.Delete(c.Request.Context(), id, userID); err != nil {
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
 		return
 	}
@@ -115,7 +115,7 @@ func (h *AddressHandler) SetDefaultAddress(c *gin.Context) {
 		return
 	}
 	id := c.Param("id")
-	if err := h.service.SetDefault(c, id, userID); err != nil {
+	if err := h.service.SetDefault(c.Request.Context(), id, userID); err != nil {
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
 		return
 	}

@@ -9,7 +9,13 @@ import { addressesApi } from '@/api/addresses'
 import { couponsApi } from '@/api/coupons'
 import LoadingSpinner from '@/components/LoadingSpinner'
 import { calculateCheckoutTotal } from '@/utils/order'
-import type { Address, Coupon } from '@/types'
+import type { Address, Coupon, CreateOrderRequest } from '@/types'
+
+type CheckoutError = {
+  code?: string
+  message?: string
+  details?: { product_id?: string; requested?: number }
+}
 
 export default function CheckoutPage() {
   const navigate = useNavigate()
@@ -44,22 +50,33 @@ export default function CheckoutPage() {
   })
 
   const placeOrderMutation = useMutation({
-    mutationFn: ordersApi.createOrder,
-    onSuccess: (order) => {
+    mutationFn: ({ data, attempt }: { data: CreateOrderRequest; attempt: string }) => {
+      const storedKey = sessionStorage.getItem(attempt)
+      const checkoutKey = storedKey ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+      if (!storedKey) sessionStorage.setItem(attempt, checkoutKey)
+      return ordersApi.createOrder(data, checkoutKey)
+    },
+    onSuccess: (order, { attempt }) => {
+      sessionStorage.removeItem(attempt)
       cartStore.clear()
       queryClient.invalidateQueries({ queryKey: ['orders'] })
-      toast.success('Order placed — finish payment to confirm')
-      navigate(`/checkout/payment/${order.id}`)
+      const payable = order.status === 'pending_payment' || order.status === 'payment_failed'
+      toast.success(payable ? 'Order placed — finish payment to confirm' : 'Order found')
+      navigate(payable ? `/checkout/payment/${order.id}` : `/orders/${order.id}`)
     },
     onError: (err: unknown) => {
-      const e = err as { response?: { status?: number; data?: { error?: { code?: string; message?: string; details?: { product_id?: string; requested?: number } } } } }
-      if (e.response?.status === 409 && e.response.data?.error?.code === 'INSUFFICIENT_STOCK') {
-        const d = e.response.data.error
+      const { response } = err as { response?: { status?: number; data?: { error?: CheckoutError; result?: { error?: CheckoutError } } } }
+      const apiError = response?.data?.error ?? response?.data?.result?.error
+      if (response?.status === 409 && apiError?.code === 'INSUFFICIENT_STOCK') {
         setStockConflict({
-          productId: d.details?.product_id ?? '',
-          requested: d.details?.requested ?? 0,
-          message: d.message ?? 'Some items are no longer available in the requested quantity.',
+          productId: apiError.details?.product_id ?? '',
+          requested: apiError.details?.requested ?? 0,
+          message: apiError.message ?? 'Some items are no longer available in the requested quantity.',
         })
+        return
+      }
+      if (apiError?.code === 'PAYMENT_AMOUNT_TOO_LOW' || apiError?.code === 'ORDER_IDEMPOTENCY_CONFLICT') {
+        toast.error(apiError.message ?? 'Review the checkout details and try again')
         return
       }
       toast.error('Failed to place order')
@@ -92,27 +109,41 @@ export default function CheckoutPage() {
     : 0
 
   const total = calculateCheckoutTotal(subtotal, discount)
+  const currentAddress = addresses?.find((addr) => addr.id === selectedAddressId)
+    ?? addresses?.find((addr) => addr.is_default)
+    ?? (addresses?.length === 1 ? addresses[0] : undefined)
 
   const handlePlaceOrder = () => {
     if (lines.length === 0) {
       toast.error('Your cart is empty')
       return
     }
-    placeOrderMutation.mutate({
+    if (!currentAddress) {
+      toast.error('Choose a delivery address')
+      return
+    }
+    const data: CreateOrderRequest = {
       coupon_code: appliedCoupon?.code,
+      shipping_address: [
+        [currentAddress.name, currentAddress.phone].filter(Boolean).join(', '),
+        [currentAddress.street, currentAddress.city, currentAddress.country].filter(Boolean).join(', '),
+      ].join('\n'),
       lines: lines.map((l) => ({
         product_id: l.product_id,
         quantity: l.quantity,
       })),
-    } as never)
+    }
+    const items = data.lines.map(line => [line.product_id, line.quantity] as const)
+      .sort(([aId, aQuantity], [bId, bQuantity]) => aId.localeCompare(bId) || aQuantity - bQuantity)
+    const attempt = 'goshop:checkout:' + JSON.stringify([
+      currentAddress.user_id, currentAddress.id, currentAddress.updated_at, data.coupon_code, items,
+    ])
+    placeOrderMutation.mutate({ data, attempt })
   }
 
   if (cartLoading || addressLoading) {
     return <LoadingSpinner className="min-h-[400px]" size="lg" />
   }
-
-  const defaultAddress = addresses?.find((a: Address) => a.is_default)
-  const currentAddress = addresses?.find((a: Address) => a.id === selectedAddressId) || defaultAddress
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -133,8 +164,7 @@ export default function CheckoutPage() {
                   <label
                     key={addr.id}
                     className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
-                      (selectedAddressId === addr.id ||
-                        (!selectedAddressId && addr.is_default))
+                      currentAddress?.id === addr.id
                         ? 'border-primary-500 bg-primary-50'
                         : 'border-gray-200 hover:border-gray-300'
                     }`}
@@ -143,10 +173,7 @@ export default function CheckoutPage() {
                       type="radio"
                       name="address"
                       value={addr.id}
-                      checked={
-                        selectedAddressId === addr.id ||
-                        (!selectedAddressId && addr.is_default)
-                      }
+                      checked={currentAddress?.id === addr.id}
                       onChange={() => setSelectedAddressId(addr.id)}
                       className="mt-0.5 text-primary-600"
                     />
@@ -349,7 +376,7 @@ export default function CheckoutPage() {
 
             <button
               onClick={handlePlaceOrder}
-              disabled={placeOrderMutation.isPending || lines.length === 0}
+              disabled={placeOrderMutation.isPending || lines.length === 0 || !currentAddress}
               className="btn-primary w-full py-3"
             >
               <CheckCircle className="h-5 w-5" />
@@ -362,7 +389,6 @@ export default function CheckoutPage() {
       {stockConflict && (() => {
         const offending = lines.find((l) => l.product_id === stockConflict.productId)
         const name = offending?.snapshot?.name ?? `Product ${stockConflict.productId.slice(0, 8)}…`
-        const available = offending?.snapshot?.stock_quantity
         return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl">
@@ -379,9 +405,6 @@ export default function CheckoutPage() {
               <div className="text-xs text-amber-800">
                 <p className="font-semibold text-sm text-amber-900">{name}</p>
                 <p className="mt-0.5">Requested: <span className="font-medium">{stockConflict.requested}</span></p>
-                {available !== undefined && (
-                  <p>Available: <span className="font-medium">{available}</span></p>
-                )}
                 <p className="mt-1 text-amber-700">Reduce the quantity in your cart and try again.</p>
               </div>
             </div>

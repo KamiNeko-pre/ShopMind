@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import {
   InsufficientStockConflictError,
+  ProposalQuoteChangedError,
   confirmAgentProposal,
   rejectAgentProposal,
 } from '@/api/agent'
@@ -27,13 +28,6 @@ export interface ProposalCardProps {
   onConfirmed?: (response: ConfirmProposalResponse) => void
   onRejected?: (proposal: AgentActionProposal) => void
   onReplaced?: (oldProposalId: string, nextProposal: AgentActionProposal) => void
-}
-
-function generateIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function formatMoney(value: unknown): string {
@@ -79,7 +73,7 @@ export default function ProposalCard({
     try {
       const res = await confirmAgentProposal(
         currentProposal.id,
-        generateIdempotencyKey()
+        `confirm:${currentProposal.id}`
       )
       setCurrentProposal(res.proposal)
       setSubstitutionNotice(null)
@@ -101,8 +95,12 @@ export default function ProposalCard({
           setCurrentProposal(err.replanProposal)
           onReplaced?.(previousId, err.replanProposal)
         } else {
+          setCurrentProposal((previous) => ({ ...previous, status: 'conflicted' }))
           setErrorMessage(err.replanError || err.message)
         }
+      } else if (err instanceof ProposalQuoteChangedError) {
+        setCurrentProposal((previous) => ({ ...previous, status: 'conflicted' }))
+        setErrorMessage(err.message)
       } else if (err instanceof Error) {
         setErrorMessage(err.message)
       } else {

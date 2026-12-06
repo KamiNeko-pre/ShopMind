@@ -4,14 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"gorm.io/gorm"
 
 	orderModel "goshop/internal/order/model"
-	orderService "goshop/internal/order/service"
 	"goshop/internal/payment/model"
 	"goshop/internal/payment/repository"
 	"goshop/pkg/apperror"
+	"goshop/pkg/dbs"
 	"goshop/pkg/payment"
 )
 
@@ -29,25 +31,86 @@ type PaymentService interface {
 	HandleWebhook(ctx context.Context, payload []byte, signatureHeader string) error
 }
 
-// OrderQuery is the read-only slice of OrderService that PaymentService needs. Defined here
-// to keep the dependency narrow and to avoid an import cycle with the order service.
+// OrderQuery reads order metadata before external calls and locks the order row in the short persistence transaction.
 type OrderQuery interface {
 	GetOrderByID(ctx context.Context, id string) (*orderModel.Order, error)
+	LockOrderForPayment(ctx context.Context, txDB dbs.Database, orderID string) (*orderModel.Order, error)
+}
+
+type paymentOrderUpdater interface {
+	ApplyPaymentStatusInTx(ctx context.Context, txDB dbs.Database, orderID string, updatePayment func(orderModel.OrderStatus) (orderModel.OrderStatus, error)) (func(), error)
+}
+
+type intentCall struct {
+	done chan struct{}
+	val  *payment.Intent
+	err  error
+}
+
+type intentGroup struct {
+	mu    sync.Mutex
+	calls map[string]*intentCall
+}
+
+func (g *intentGroup) do(ctx context.Context, key string, fn func() (*payment.Intent, error)) (*payment.Intent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = make(map[string]*intentCall)
+	}
+	if c, ok := g.calls[key]; ok {
+		g.mu.Unlock()
+		select {
+		case <-c.done:
+			return c.val, c.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	c := &intentCall{done: make(chan struct{})}
+	g.calls[key] = c
+	g.mu.Unlock()
+
+	normalReturn := false
+	defer func() {
+		if r := recover(); r != nil {
+			c.err = fmt.Errorf("payment intent flight panicked: %v", r)
+			g.mu.Lock()
+			delete(g.calls, key)
+			g.mu.Unlock()
+			close(c.done)
+			panic(r)
+		}
+		if !normalReturn && c.err == nil {
+			c.err = errors.New("payment intent flight aborted unexpectedly")
+		}
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		close(c.done)
+	}()
+
+	c.val, c.err = fn()
+	normalReturn = true
+	return c.val, c.err
 }
 
 type paymentService struct {
 	provider     payment.Provider
-	repo         repository.PaymentRepository
+	repo         repository.TransactionalPaymentRepository
 	orderQuery   OrderQuery
-	orderService orderService.OrderService
+	orderService paymentOrderUpdater
 	providerName string
+	flights      intentGroup
 }
 
 func NewPaymentService(
 	provider payment.Provider,
-	repo repository.PaymentRepository,
+	repo repository.TransactionalPaymentRepository,
 	orderQuery OrderQuery,
-	orderSvc orderService.OrderService,
+	orderSvc paymentOrderUpdater,
 ) PaymentService {
 	return &paymentService{
 		provider:     provider,
@@ -59,67 +122,128 @@ func NewPaymentService(
 }
 
 func (s *paymentService) CreateIntentForOrder(ctx context.Context, orderID string) (*payment.Intent, error) {
-	order, err := s.orderQuery.GetOrderByID(ctx, orderID)
-	if err != nil {
-		return nil, err
-	}
-	return s.createIntentForOrder(ctx, order)
+	return s.createIntentForOrder(ctx, orderID, nil)
 }
 
 func (s *paymentService) CreateIntentForActor(ctx context.Context, orderID, actorID, actorRole string) (*payment.Intent, error) {
+	return s.createIntentForOrder(ctx, orderID, func(order *orderModel.Order) error {
+		if actorRole != "admin" && order.UserID != actorID {
+			return apperror.ErrForbidden
+		}
+		return nil
+	})
+}
+
+func (s *paymentService) createIntentForOrder(ctx context.Context, orderID string, authorize func(*orderModel.Order) error) (*payment.Intent, error) {
+	// Stage 1: Lightweight read-only auth and validation without holding any DB row lock.
 	order, err := s.orderQuery.GetOrderByID(ctx, orderID)
 	if err != nil {
 		return nil, err
 	}
-	if actorRole != "admin" && order.UserID != actorID {
-		return nil, apperror.ErrForbidden
+	if authorize != nil {
+		if err := authorize(order); err != nil {
+			return nil, err
+		}
 	}
-	return s.createIntentForOrder(ctx, order)
-}
-
-func (s *paymentService) createIntentForOrder(ctx context.Context, order *orderModel.Order) (*payment.Intent, error) {
-	if order.Status != orderModel.OrderStatusPendingPayment {
-		return nil, fmt.Errorf("order %s is not pending payment (status=%s)", order.ID, order.Status)
+	if order.Status != orderModel.OrderStatusPendingPayment && order.Status != orderModel.OrderStatusPaymentFailed {
+		return nil, fmt.Errorf("order %s cannot accept payment (status=%s)", order.ID, order.Status)
 	}
 
-	// Look up any existing payment row for this order. We deliberately do NOT short-circuit
-	// on the stored row alone — the row doesn't (and shouldn't) persist client_secret, so the
-	// FE needs us to re-issue the intent on every call. Stripe's idempotency key replays the
-	// same intent (with its client_secret) for 24h, so a duplicate POST is safe.
 	existing, err := s.repo.GetByOrderID(ctx, order.ID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-
-	amount := int64(order.FinalPrice * 100) // assume USD-style minor units
-	currency := "usd"
-	intent, err := s.provider.CreateIntent(ctx, payment.CreateIntentParams{
-		Amount:         amount,
-		Currency:       currency,
-		OrderID:        order.ID,
-		IdempotencyKey: "order_" + order.ID,
-	})
-	if err != nil {
-		return nil, err
+	if existing != nil {
+		getCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		return s.provider.GetIntent(getCtx, existing.ProviderIntentID)
+	}
+	if order.Status == orderModel.OrderStatusPaymentFailed {
+		return nil, fmt.Errorf("order %s has no previous payment to retry", order.ID)
 	}
 
-	// First time for this order — persist a payment row so webhooks can look it up.
-	// On subsequent calls the row already exists and Stripe returned the same intent
-	// via idempotency replay, so there's nothing to write.
-	if existing == nil {
-		rec := &model.Payment{
-			OrderID:          order.ID,
-			Provider:         s.providerName,
-			ProviderIntentID: intent.ID,
-			Amount:           amount,
-			Currency:         currency,
-			Status:           model.PaymentStatusPending,
-		}
-		if err := s.repo.Create(ctx, rec); err != nil {
+	amount := payment.USDMinorUnits(order.FinalPrice)
+	if amount < payment.MinimumUSDChargeCents {
+		return nil, payment.ErrAmountTooLow
+	}
+
+	// Stage 2 & 3: Deduplicate in-process calls per order, call Stripe outside any DB tx,
+	// then atomically record the intent inside a microsecond transaction.
+	return s.flights.do(ctx, order.ID, func() (*payment.Intent, error) {
+		callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+
+		// Re-check before hitting Stripe in case another process/leader just committed.
+		existing, err := s.repo.GetByOrderID(callCtx, order.ID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
 		}
-	}
-	return intent, nil
+		if existing != nil {
+			return s.provider.GetIntent(callCtx, existing.ProviderIntentID)
+		}
+
+		intent, err := s.provider.CreateIntent(callCtx, payment.CreateIntentParams{
+			Amount:         amount,
+			Currency:       "usd",
+			OrderID:        order.ID,
+			IdempotencyKey: "order_" + order.ID,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		var winningIntentID string
+		err = s.repo.RunInTx(callCtx, func(txDB dbs.Database, txPayments repository.PaymentRepository) error {
+			lockedOrder, err := s.orderQuery.LockOrderForPayment(callCtx, txDB, order.ID)
+			if err != nil {
+				return err
+			}
+			if lockedOrder.Status != orderModel.OrderStatusPendingPayment {
+				return fmt.Errorf("order %s cannot accept payment (status=%s)", lockedOrder.ID, lockedOrder.Status)
+			}
+			if payment.USDMinorUnits(lockedOrder.FinalPrice) != amount {
+				return fmt.Errorf("order %s amount changed during payment intent creation", lockedOrder.ID)
+			}
+
+			txExisting, err := txPayments.GetByOrderID(callCtx, lockedOrder.ID)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			if txExisting != nil {
+				winningIntentID = txExisting.ProviderIntentID
+				return nil
+			}
+
+			inserted, err := txPayments.CreateIdempotent(callCtx, &model.Payment{
+				OrderID:          lockedOrder.ID,
+				Provider:         s.providerName,
+				ProviderIntentID: intent.ID,
+				Amount:           amount,
+				Currency:         "usd",
+				Status:           model.PaymentStatusPending,
+			})
+			if err != nil {
+				return err
+			}
+			if !inserted {
+				txExisting, err = txPayments.GetByOrderID(callCtx, lockedOrder.ID)
+				if err != nil {
+					return err
+				}
+				winningIntentID = txExisting.ProviderIntentID
+				return nil
+			}
+			winningIntentID = intent.ID
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		if winningIntentID != "" && winningIntentID != intent.ID {
+			return s.provider.GetIntent(callCtx, winningIntentID)
+		}
+		return intent, nil
+	})
 }
 
 func (s *paymentService) HandleWebhook(ctx context.Context, payload []byte, signatureHeader string) error {
@@ -128,69 +252,104 @@ func (s *paymentService) HandleWebhook(ctx context.Context, payload []byte, sign
 		return err
 	}
 
-	// Dedup before doing any side-effects.
-	if err := s.repo.RecordProviderEvent(ctx, s.providerName, event.ID); err != nil {
-		if errors.Is(err, repository.ErrEventAlreadyProcessed) {
+	switch event.Type {
+	case payment.EventPaymentSucceeded, payment.EventPaymentFailed, payment.EventPaymentCanceled,
+		payment.EventPaymentProcessing, payment.EventPaymentRequiresAction:
+		if event.ID == "" || event.OrderID == "" || event.PaymentIntentID == "" {
+			return fmt.Errorf("webhook event %s missing event ID, order_id metadata or payment intent ID", event.ID)
+		}
+	case payment.EventRefundCreated, payment.EventRefundUpdated, payment.EventRefundFailed:
+		if event.LocalRefundID == "" {
 			return nil
 		}
-		return err
+		if event.ID == "" || event.Refund == nil {
+			return fmt.Errorf("refund webhook missing event ID or refund")
+		}
+	default:
+		return nil
 	}
 
-	if event.OrderID == "" {
-		return fmt.Errorf("webhook event %s missing order_id metadata", event.ID)
-	}
-	rec, err := s.repo.GetByOrderID(ctx, event.OrderID)
+	var afterCommit func()
+	err = s.repo.RunInTx(ctx, func(txDB dbs.Database, txPayments repository.PaymentRepository) error {
+		// A failed payment/order/inventory mutation rolls the event row back as well.
+		if err := txPayments.RecordProviderEvent(ctx, s.providerName, event.ID); err != nil {
+			if errors.Is(err, repository.ErrEventAlreadyProcessed) {
+				return nil
+			}
+			return err
+		}
+		if event.Refund != nil {
+			refunds := repository.NewRefundRepository(txDB)
+			job, err := refunds.Get(ctx, s.providerName, event.LocalRefundID)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			return reconcileRefund(ctx, refunds, job, event.Refund)
+		}
+		var updateErr error
+		afterCommit, updateErr = s.orderService.ApplyPaymentStatusInTx(ctx, txDB, event.OrderID, func(status orderModel.OrderStatus) (orderModel.OrderStatus, error) {
+			return s.applyPaymentEvent(ctx, txPayments, event, status)
+		})
+		return updateErr
+	})
 	if err != nil {
 		return err
 	}
+	if afterCommit != nil {
+		afterCommit()
+	}
+	return nil
+}
 
+func (s *paymentService) applyPaymentEvent(ctx context.Context, txPayments repository.PaymentRepository, event *payment.Event, orderStatus orderModel.OrderStatus) (orderModel.OrderStatus, error) {
+	rec, err := txPayments.GetByOrderID(ctx, event.OrderID)
+	if err != nil {
+		return "", err
+	}
+	if rec.ProviderIntentID != event.PaymentIntentID {
+		return "", nil
+	}
+	switch rec.Status {
+	case model.PaymentStatusRefundPending, model.PaymentStatusRefunded, model.PaymentStatusRefundFailed:
+		return "", nil
+	case model.PaymentStatusCanceled:
+		if event.Type == payment.EventPaymentSucceeded {
+			return "", apperror.ErrInvalidStatus
+		}
+		return "", nil
+	}
+	if orderStatus == orderModel.OrderStatusCancelled && event.Type == payment.EventPaymentSucceeded {
+		return "", txPayments.QueueLateRefundInTx(ctx, rec)
+	}
+	if rec.Status == model.PaymentStatusSucceeded {
+		if event.Type == payment.EventPaymentCanceled {
+			return "", apperror.ErrInvalidStatus
+		}
+		if event.Type == payment.EventPaymentSucceeded && (orderStatus == orderModel.OrderStatusPendingPayment || orderStatus == orderModel.OrderStatusPaymentFailed) {
+			return orderModel.OrderStatusPaid, nil
+		}
+		return "", nil
+	}
+	var nextOrderStatus orderModel.OrderStatus
 	switch event.Type {
 	case payment.EventPaymentSucceeded:
 		rec.Status = model.PaymentStatusSucceeded
-		if err := s.repo.Update(ctx, rec); err != nil {
-			return err
-		}
-		if _, err := s.orderService.MarkOrderPaid(ctx, event.OrderID); err != nil {
-			return err
-		}
+		nextOrderStatus = orderModel.OrderStatusPaid
 	case payment.EventPaymentFailed:
 		rec.Status = model.PaymentStatusFailed
-		if err := s.repo.Update(ctx, rec); err != nil {
-			return err
-		}
-		if _, err := s.orderService.UpdateOrderStatus(ctx, event.OrderID, orderModel.OrderStatusPaymentFailed); err != nil {
-			return err
+		if orderStatus != orderModel.OrderStatusCancelled {
+			nextOrderStatus = orderModel.OrderStatusPaymentFailed
 		}
 	case payment.EventPaymentCanceled:
-		// Reject late/out-of-order cancellation for already-succeeded payments before touching
-		// either table, and cancel the order + release reservations before marking the payment
-		// record canceled so a downstream rejection never leaves a split-brain state.
-		if rec.Status == model.PaymentStatusSucceeded {
-			return apperror.ErrInvalidStatus
-		}
-		if _, err := s.orderService.CancelUnpaidOrderSystem(ctx, event.OrderID); err != nil {
-			return err
-		}
 		rec.Status = model.PaymentStatusCanceled
-		if err := s.repo.Update(ctx, rec); err != nil {
-			return err
-		}
+		nextOrderStatus = orderModel.OrderStatusCancelled
 	case payment.EventPaymentProcessing:
-		// Async payment methods (e.g. bank debits) sit in processing. Reflect it on the payment
-		// record so the FE can show the right state; order stays pending_payment.
 		rec.Status = model.PaymentStatusProcessing
-		if err := s.repo.Update(ctx, rec); err != nil {
-			return err
-		}
 	case payment.EventPaymentRequiresAction:
-		// 3DS / SCA challenge — the customer needs to come back to the payment page. No state
-		// change to the order; just mark the payment so we don't auto-cancel.
 		rec.Status = model.PaymentStatusRequiresAction
-		if err := s.repo.Update(ctx, rec); err != nil {
-			return err
-		}
-	default:
-		// Unhandled event type — already deduped, nothing else to do.
 	}
-	return nil
+	return nextOrderStatus, txPayments.Update(ctx, rec)
 }

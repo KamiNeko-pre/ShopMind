@@ -61,10 +61,13 @@ export class InsufficientStockConflictError extends Error {
   }
 }
 
+export class ProposalQuoteChangedError extends Error {}
+
 export async function createAgentSession(
-  req: CreateAgentSessionRequest = {}
+  req: CreateAgentSessionRequest = {},
+  signal?: AbortSignal
 ): Promise<AgentSession> {
-  const res = await apiClient.post('/agent/sessions', req)
+  const res = await apiClient.post('/agent/sessions', req, { signal })
   return res.data.result
 }
 
@@ -95,6 +98,9 @@ export async function confirmAgentProposal(
       const data = err.response.data as InsufficientStockConflictPayload | undefined
       if (data?.error?.code === 'INSUFFICIENT_STOCK') {
         throw new InsufficientStockConflictError(data)
+      }
+      if (data?.error?.code === 'QUOTE_CHANGED') {
+        throw new ProposalQuoteChangedError(data.error.message || 'The total changed. Request a new quote.')
       }
     }
     throw err
@@ -275,6 +281,18 @@ export async function streamAgentChat({
     signal.addEventListener('abort', cancelReader, { once: true })
   }
 
+  let hasTerminalEvent = false
+  let terminalError: string | undefined
+  const dispatch = (event: AgentStreamEvent) => {
+    if (event.type === 'error') {
+      terminalError = event.error || 'The agent could not finish this reply.'
+    }
+    if (event.type === 'done' || event.type === 'proposal' || event.type === 'error') {
+      hasTerminalEvent = true
+    }
+    onEvent(event)
+  }
+
   try {
     while (true) {
       if (signal?.aborted) {
@@ -295,7 +313,7 @@ export async function streamAgentChat({
         buffer = buffer.slice(separatorIndex + 2)
         const event = parseSseBlock(block)
         if (event) {
-          onEvent(event)
+          dispatch(event)
         }
         separatorIndex = buffer.indexOf('\n\n')
       }
@@ -305,9 +323,12 @@ export async function streamAgentChat({
     if (buffer.trim()) {
       const trailingEvent = parseSseBlock(buffer)
       if (trailingEvent) {
-        onEvent(trailingEvent)
+        dispatch(trailingEvent)
       }
     }
+    if (signal?.aborted) return
+    if (terminalError) throw new Error(terminalError)
+    if (!hasTerminalEvent) throw new Error('The agent stream ended before completion.')
   } finally {
     if (signal) {
       signal.removeEventListener('abort', cancelReader)

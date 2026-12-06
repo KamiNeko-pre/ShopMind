@@ -59,6 +59,62 @@ func TestPaymentRepo_Create(t *testing.T) {
 	require.NoError(t, NewPaymentRepository(dbm).Create(context.Background(), &model.Payment{}))
 }
 
+func TestPaymentRepo_CreateIdempotent_Inserted(t *testing.T) {
+	g, m := newSQLMockDB(t)
+	dbm := dbsMocks.NewDatabase(t)
+	dbm.On("GetDB").Return(g)
+
+	m.ExpectExec(`INSERT INTO "payments".*ON CONFLICT \("order_id"\) DO NOTHING`).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+
+	inserted, err := NewPaymentRepository(dbm).CreateIdempotent(context.Background(), &model.Payment{
+		OrderID:          "o1",
+		Provider:         "stripe",
+		ProviderIntentID: "pi_1",
+		Amount:           1000,
+		Currency:         "usd",
+	})
+	require.NoError(t, err)
+	require.True(t, inserted)
+}
+
+func TestPaymentRepo_CreateIdempotent_ConflictNoop(t *testing.T) {
+	g, m := newSQLMockDB(t)
+	dbm := dbsMocks.NewDatabase(t)
+	dbm.On("GetDB").Return(g)
+
+	m.ExpectExec(`INSERT INTO "payments".*ON CONFLICT \("order_id"\) DO NOTHING`).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	inserted, err := NewPaymentRepository(dbm).CreateIdempotent(context.Background(), &model.Payment{
+		OrderID:          "o1",
+		Provider:         "stripe",
+		ProviderIntentID: "pi_1",
+		Amount:           1000,
+		Currency:         "usd",
+	})
+	require.NoError(t, err)
+	require.False(t, inserted)
+}
+
+func TestPaymentRepo_CreateIdempotent_Error(t *testing.T) {
+	g, m := newSQLMockDB(t)
+	dbm := dbsMocks.NewDatabase(t)
+	dbm.On("GetDB").Return(g)
+
+	m.ExpectExec(`INSERT INTO "payments"`).WillReturnError(errors.New("db failure"))
+
+	inserted, err := NewPaymentRepository(dbm).CreateIdempotent(context.Background(), &model.Payment{
+		OrderID:          "o1",
+		Provider:         "stripe",
+		ProviderIntentID: "pi_1",
+		Amount:           1000,
+		Currency:         "usd",
+	})
+	require.Error(t, err)
+	require.False(t, inserted)
+}
+
 func TestPaymentRepo_Update(t *testing.T) {
 	dbm := dbsMocks.NewDatabase(t)
 	dbm.On("Update", mock.Anything, mock.Anything).Return(nil).Once()
@@ -70,7 +126,7 @@ func TestPaymentRepo_RecordProviderEvent_Success(t *testing.T) {
 	dbm := dbsMocks.NewDatabase(t)
 	dbm.On("GetDB").Return(g)
 
-	m.ExpectExec(`INSERT INTO "provider_events"`).WillReturnResult(sqlmock.NewResult(1, 1))
+	m.ExpectExec(`INSERT INTO "provider_events".*ON CONFLICT \("provider","event_id"\) DO NOTHING`).WillReturnResult(sqlmock.NewResult(1, 1))
 
 	err := NewPaymentRepository(dbm).RecordProviderEvent(context.Background(), "stripe", "evt_1")
 	require.NoError(t, err)
@@ -81,21 +137,21 @@ func TestPaymentRepo_RecordProviderEvent_DuplicateBecomesSentinel(t *testing.T) 
 	dbm := dbsMocks.NewDatabase(t)
 	dbm.On("GetDB").Return(g)
 
-	m.ExpectExec(`INSERT INTO "provider_events"`).
-		WillReturnError(errors.New(`pq: duplicate key value violates unique constraint`))
+	m.ExpectExec(`INSERT INTO "provider_events".*ON CONFLICT \("provider","event_id"\) DO NOTHING`).
+		WillReturnResult(sqlmock.NewResult(0, 0))
 
 	err := NewPaymentRepository(dbm).RecordProviderEvent(context.Background(), "stripe", "evt_1")
 	require.ErrorIs(t, err, ErrEventAlreadyProcessed)
 }
 
-func TestPaymentRepo_RecordProviderEvent_GormDuplicatedKeyBecomesSentinel(t *testing.T) {
+func TestPaymentRepo_RecordProviderEvent_UnexpectedDuplicatePropagates(t *testing.T) {
 	g, m := newSQLMockDB(t)
 	dbm := dbsMocks.NewDatabase(t)
 	dbm.On("GetDB").Return(g)
 	m.ExpectExec(`INSERT INTO "provider_events"`).WillReturnError(gorm.ErrDuplicatedKey)
 
 	err := NewPaymentRepository(dbm).RecordProviderEvent(context.Background(), "stripe", "evt_1")
-	require.ErrorIs(t, err, ErrEventAlreadyProcessed)
+	require.ErrorIs(t, err, gorm.ErrDuplicatedKey)
 }
 
 func TestPaymentRepo_RecordProviderEvent_OtherErrorPropagates(t *testing.T) {

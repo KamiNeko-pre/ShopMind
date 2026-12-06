@@ -22,17 +22,17 @@ type testDB struct {
 	gormDB *gorm.DB
 }
 
-func (d *testDB) GetDB() *gorm.DB                                                   { return d.gormDB }
-func (d *testDB) AutoMigrate(...any) error                                          { return nil }
-func (d *testDB) WithTransaction(func() error) error                                { return nil }
-func (d *testDB) Create(context.Context, any) error                                 { return nil }
-func (d *testDB) CreateInBatches(context.Context, any, int) error                   { return nil }
-func (d *testDB) Update(context.Context, any) error                                 { return nil }
-func (d *testDB) Delete(context.Context, any, ...dbs.FindOption) error              { return nil }
-func (d *testDB) FindById(context.Context, string, any) error                       { return nil }
-func (d *testDB) FindOne(context.Context, any, ...dbs.FindOption) error             { return nil }
-func (d *testDB) Find(context.Context, any, ...dbs.FindOption) error                { return nil }
-func (d *testDB) Count(context.Context, any, *int64, ...dbs.FindOption) error       { return nil }
+func (d *testDB) GetDB() *gorm.DB                                             { return d.gormDB }
+func (d *testDB) AutoMigrate(...any) error                                    { return nil }
+func (d *testDB) WithTransaction(func() error) error                          { return nil }
+func (d *testDB) Create(context.Context, any) error                           { return nil }
+func (d *testDB) CreateInBatches(context.Context, any, int) error             { return nil }
+func (d *testDB) Update(context.Context, any) error                           { return nil }
+func (d *testDB) Delete(context.Context, any, ...dbs.FindOption) error        { return nil }
+func (d *testDB) FindById(context.Context, string, any) error                 { return nil }
+func (d *testDB) FindOne(context.Context, any, ...dbs.FindOption) error       { return nil }
+func (d *testDB) Find(context.Context, any, ...dbs.FindOption) error          { return nil }
+func (d *testDB) Count(context.Context, any, *int64, ...dbs.FindOption) error { return nil }
 func (d *testDB) RunInTx(ctx context.Context, fn func(txDB dbs.Database) error) error {
 	return d.gormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return fn(&testDB{gormDB: tx})
@@ -57,6 +57,8 @@ func TestProposalRepository_DuplicateCompCouponError(t *testing.T) {
 	repo := NewProposalRepository(db)
 
 	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE "agent_action_proposals" SET .*WHERE .*action_type.*order_id.*status.*expires_at <=`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`INSERT INTO "agent_action_proposals"`).
 		WillReturnError(&pgconn.PgError{
 			Code:           "23505",
@@ -108,8 +110,8 @@ func TestProposalRepository_ListAdminQueueDefaultsToPending(t *testing.T) {
 	db, mock := newMockDB(t)
 	repo := NewProposalRepository(db)
 
-	mock.ExpectQuery(`SELECT count\(\*\) FROM "agent_action_proposals" WHERE required_role = \$1 AND status = \$2`).
-		WithArgs(model.RequiredRoleAdmin, model.ProposalStatusPending).
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "agent_action_proposals" WHERE required_role = \$1 AND .*expires_at >`).
+		WithArgs(model.RequiredRoleAdmin, model.ProposalStatusPending, sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
 	now := time.Now()
@@ -123,8 +125,8 @@ func TestProposalRepository_ListAdminQueueDefaultsToPending(t *testing.T) {
 		[]byte(`{}`), "pending_approval", now.Add(15*time.Minute),
 	)
 
-	mock.ExpectQuery(`SELECT \* FROM "agent_action_proposals" WHERE required_role = \$1 AND status = \$2 ORDER BY created_at DESC LIMIT \$3`).
-		WithArgs(model.RequiredRoleAdmin, model.ProposalStatusPending, 20).
+	mock.ExpectQuery(`SELECT \* FROM "agent_action_proposals" WHERE required_role = \$1 AND .*expires_at > .* ORDER BY created_at DESC LIMIT \$4`).
+		WithArgs(model.RequiredRoleAdmin, model.ProposalStatusPending, sqlmock.AnyArg(), 20).
 		WillReturnRows(rows)
 
 	items, total, err := repo.ListAdminQueue(context.Background(), "", 0, 0)
@@ -140,6 +142,9 @@ func TestSessionRepository_AppendMessageAutoSeq(t *testing.T) {
 	repo := NewSessionRepository(db)
 
 	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT.*FROM "agent_sessions".*FOR UPDATE`).
+		WithArgs("sess-1", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("sess-1"))
 	mock.ExpectQuery(`SELECT COALESCE\(MAX\(seq\), 0\) \+ 1 FROM "agent_messages" WHERE session_id = \$1`).
 		WithArgs("sess-1").
 		WillReturnRows(sqlmock.NewRows([]string{"coalesce"}).AddRow(3))

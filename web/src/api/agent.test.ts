@@ -147,6 +147,18 @@ describe('agent API client', () => {
     ])
   })
 
+  it('rejects a stream that closes after a delta without a terminal event', async () => {
+    setTokens('valid-access', 'valid-refresh')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      createSseStream(['event: delta\ndata: {"type":"delta","delta":"Partial reply"}\n\n']),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+    )))
+    const onEvent = vi.fn()
+    await expect(streamAgentChat({ sessionId: 'sess-1', message: 'Find a product', onEvent }))
+      .rejects.toThrow('ended before completion')
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'delta' }))
+  })
+
   it('streamAgentChat aborts immediately when AbortSignal triggers', async () => {
     setTokens('valid-access', 'valid-refresh')
     const controller = new AbortController()

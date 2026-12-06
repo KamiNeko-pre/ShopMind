@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 
 	"goshop/internal/agent/model"
 	"goshop/internal/agent/rag"
@@ -114,6 +117,10 @@ func (m *memProposalRepo) Create(_ context.Context, p *model.AgentActionProposal
 	}
 	m.created = append(m.created, p)
 	return nil
+}
+
+func (m *memProposalRepo) CreateInTx(ctx context.Context, _ dbs.Database, p *model.AgentActionProposal) error {
+	return m.Create(ctx, p)
 }
 
 func (m *memProposalRepo) GetByID(_ context.Context, _ string) (*model.AgentActionProposal, error) {
@@ -283,6 +290,13 @@ func TestBuiltinProposalTools_ValidationAndSnapshot(t *testing.T) {
 		require.Error(t, err)
 		assert.Empty(t, repo.created)
 
+		for _, constraints := range []string{`"budget":170`, `"min_rating":4`, `"avoid_keywords":[" HEADPHONES "]`} {
+			_, err = tool.Propose(ctx, tctx, json.RawMessage(`{"lines":[{"product_id":"p1","quantity":1}],"coupon_code":"SAVE45_200",`+constraints+`}`))
+			assert.Error(t, err)
+			assert.Empty(t, repo.created)
+			repo.created = nil
+		}
+
 		res, err := tool.Propose(ctx, tctx, json.RawMessage(`{"lines":[{"product_id":"p1","quantity":1}],"coupon_code":"SAVE45_200","budget":180}`))
 		require.NoError(t, err)
 		require.Len(t, repo.created, 1)
@@ -340,4 +354,112 @@ func TestBuiltinProposalTools_ValidationAndSnapshot(t *testing.T) {
 		}`))
 		require.ErrorIs(t, err, agentRepo.ErrDuplicateCompensationProposal)
 	})
+
+	t.Run("propose_issue_compensation_coupon rejects fixed discount exceeding order final_price", func(t *testing.T) {
+		updatedAt := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+		orders := &stubOrderReader{
+			orders: map[string]*orderModel.Order{
+				"ord-small": {ID: "ord-small", Code: "SO-SMALL", UserID: "user-alice", Status: orderModel.OrderStatusPaid, FinalPrice: 8.50, UpdatedAt: updatedAt},
+			},
+		}
+		repo := &memProposalRepo{}
+		tool := NewProposeIssueCompCouponTool(config.Schema{}, orders, repo)
+
+		_, err := tool.Propose(ctx, tctx, json.RawMessage(`{
+			"order_id":"ord-small",
+			"discount_type":"fixed",
+			"discount_value":10,
+			"min_order_amount":50,
+			"reason":"price-match compensation"
+		}`))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot exceed order final_price")
+		assert.Empty(t, repo.created)
+
+		res, err := tool.Propose(ctx, tctx, json.RawMessage(`{
+			"order_id":"ord-small",
+			"discount_type":"fixed",
+			"discount_value":8.50,
+			"min_order_amount":50,
+			"reason":"price-match compensation capped at order paid amount"
+		}`))
+		require.NoError(t, err)
+		require.NotEmpty(t, res.ProposalID)
+		require.Len(t, repo.created, 1)
+	})
+}
+
+type sqlMockDB struct {
+	gormDB *gorm.DB
+}
+
+func (m *sqlMockDB) GetDB() *gorm.DB                                             { return m.gormDB }
+func (m *sqlMockDB) AutoMigrate(...any) error                                    { return nil }
+func (m *sqlMockDB) WithTransaction(func() error) error                          { return nil }
+func (m *sqlMockDB) RunInTx(context.Context, func(dbs.Database) error) error     { return nil }
+func (m *sqlMockDB) Create(context.Context, any) error                           { return nil }
+func (m *sqlMockDB) CreateInBatches(context.Context, any, int) error             { return nil }
+func (m *sqlMockDB) Update(context.Context, any) error                           { return nil }
+func (m *sqlMockDB) Delete(context.Context, any, ...dbs.FindOption) error        { return nil }
+func (m *sqlMockDB) FindById(context.Context, string, any) error                 { return nil }
+func (m *sqlMockDB) FindOne(context.Context, any, ...dbs.FindOption) error       { return nil }
+func (m *sqlMockDB) Find(context.Context, any, ...dbs.FindOption) error          { return nil }
+func (m *sqlMockDB) Count(context.Context, any, *int64, ...dbs.FindOption) error { return nil }
+
+func TestPGCatalogReader_ReviewSummaryMappingAndQueries(t *testing.T) {
+	sqlDB, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = sqlDB.Close() }()
+
+	gormDB, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{
+		SkipDefaultTransaction: true,
+	})
+	require.NoError(t, err)
+
+	reader := NewPGCatalogReader(&sqlMockDB{gormDB: gormDB})
+	cols := []string{
+		"id", "code", "name", "description", "category_id",
+		"price", "active", "stock_quantity", "reserved_quantity",
+		"avg_rating", "review_count", "review_summary",
+	}
+
+	mock.ExpectQuery(`string_agg\(r\.comment, ' ' ORDER BY r\.id ASC\) FROM reviews r WHERE r\.product_id = p\.id AND r\.deleted_at IS NULL`).
+		WithArgs("cat-electronics").
+		WillReturnRows(sqlmock.NewRows(cols).
+			AddRow("prod-004", "P2024004", "Sony WH-1000XM5", "ANC", "cat-electronics", 349.99, true, 10, 0, 4.7, 3, "降噪优秀 佩戴略闷耳").
+			AddRow("prod-039", "P2024039", "Anker Soundcore", "ANC", "cat-electronics", 79.99, true, 10, 0, 4.5, 2, "佩戴舒适"))
+
+	list, err := reader.ListProductsByCategory(context.Background(), "cat-electronics")
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	assert.Equal(t, "降噪优秀 佩戴略闷耳", list[0].ReviewSummary)
+	assert.False(t, solver.MatchesCatalogPreferences(list[0], 4.0, []string{"闷耳"}))
+	assert.True(t, solver.MatchesCatalogPreferences(list[1], 4.0, []string{"闷耳"}))
+
+	mock.ExpectQuery(`string_agg\(r\.comment, ' ' ORDER BY r\.id ASC\) FROM reviews r WHERE r\.product_id = p\.id AND r\.deleted_at IS NULL`).
+		WithArgs("prod-004").
+		WillReturnRows(sqlmock.NewRows(cols).
+			AddRow("prod-004", "P2024004", "Sony WH-1000XM5", "ANC", "cat-electronics", 349.99, true, 10, 0, 4.7, 3, "降噪优秀 佩戴略闷耳"))
+
+	prod, err := reader.GetProductByID(context.Background(), "prod-004")
+	require.NoError(t, err)
+	require.NotNil(t, prod)
+	assert.Equal(t, "降噪优秀 佩戴略闷耳", prod.ReviewSummary)
+	assert.False(t, solver.MatchesCatalogPreferences(*prod, 4.0, []string{"闷耳"}))
+
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestToolDescriptions_PolicyAlignment(t *testing.T) {
+	bundleDesc := NewComputeOptimalBundleTool(nil).Description()
+	assert.Contains(t, bundleDesc, "category_id")
+	assert.Contains(t, bundleDesc, "candidate_product_ids")
+	assert.Contains(t, bundleDesc, "propose_place_order")
+
+	compDesc := NewProposeIssueCompCouponTool(config.Schema{}, nil, nil).Description()
+	assert.Contains(t, compDesc, "get_order_detail")
+	assert.Contains(t, compDesc, "fetch_external_price_via_gorelay")
+	assert.Contains(t, compDesc, "pending_approval")
+	assert.Contains(t, compDesc, "min_order_amount=50")
+	assert.Contains(t, compDesc, "order.final_price")
 }

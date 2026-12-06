@@ -370,13 +370,12 @@ func parseMCPToolResult(targetURL string, rawResult json.RawMessage) (*ExternalP
 
 	var payload gorelayFetchPayload
 	if len(toolRes.StructuredContent) > 0 {
-		_ = json.Unmarshal(toolRes.StructuredContent, &payload)
+		payload, _ = decodeGoRelayFetchPayload(toolRes.StructuredContent)
 	}
 
 	if payload.Content == "" && len(toolRes.Content) > 0 {
 		rawText := strings.TrimSpace(toolRes.Content[0].Text)
-		var decoded gorelayFetchPayload
-		if err := json.Unmarshal([]byte(rawText), &decoded); err == nil && (decoded.Content != "" || decoded.CaptureRef != "") {
+		if decoded, ok := decodeGoRelayFetchPayload([]byte(rawText)); ok {
 			payload = decoded
 		} else {
 			payload.Content = rawText
@@ -401,6 +400,9 @@ func parseMCPToolResult(targetURL string, rawResult json.RawMessage) (*ExternalP
 	}
 
 	price, currency := extractPrice(payload.Content)
+	if price <= 0 {
+		return nil, errors.New("gorelay returned no valid price")
+	}
 	title := extractTitle(payload.Content)
 
 	return &ExternalPriceResult{
@@ -413,6 +415,20 @@ func parseMCPToolResult(targetURL string, rawResult json.RawMessage) (*ExternalP
 		Source:     SourceGoRelayReplay,
 		Warnings:   payload.Warnings,
 	}, nil
+}
+
+func decodeGoRelayFetchPayload(raw []byte) (gorelayFetchPayload, bool) {
+	var payload struct {
+		gorelayFetchPayload
+		Data *gorelayFetchPayload `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return gorelayFetchPayload{}, false
+	}
+	if payload.Data != nil {
+		return *payload.Data, true
+	}
+	return payload.gorelayFetchPayload, true
 }
 
 type offlineSnapshotFile struct {
@@ -449,7 +465,7 @@ func (c *GoRelayClient) fetchFromSnapshot(targetURL string) (*ExternalPriceResul
 	normalizedTarget := normalizeURL(targetURL)
 	lowerTarget := strings.ToLower(targetURL)
 
-	var fallbackMatch *offlineSnapshotFile
+	var fallbackMatch *ExternalPriceResult
 	for _, name := range fileNames {
 		raw, readErr := os.ReadFile(filepath.Join(dir, name))
 		if readErr != nil {
@@ -461,19 +477,21 @@ func (c *GoRelayClient) fetchFromSnapshot(targetURL string) (*ExternalPriceResul
 		}
 
 		if normalizeURL(snap.URL) == normalizedTarget {
-			return snapshotToResult(targetURL, snap), nil
+			if match := snapshotToResult(targetURL, snap); match != nil {
+				return match, nil
+			}
+			continue
 		}
 		if fallbackMatch == nil {
 			if (snap.ProductID != "" && strings.Contains(lowerTarget, strings.ToLower(snap.ProductID))) ||
 				(snap.SKUCode != "" && strings.Contains(lowerTarget, strings.ToLower(snap.SKUCode))) {
-				snapCopy := snap
-				fallbackMatch = &snapCopy
+				fallbackMatch = snapshotToResult(targetURL, snap)
 			}
 		}
 	}
 
 	if fallbackMatch != nil {
-		return snapshotToResult(targetURL, *fallbackMatch), nil
+		return fallbackMatch, nil
 	}
 	return nil, ErrSnapshotNotFound
 }
@@ -489,6 +507,9 @@ func snapshotToResult(targetURL string, snap offlineSnapshotFile) *ExternalPrice
 		if currency == "" {
 			currency = extractedCur
 		}
+	}
+	if price <= 0 {
+		return nil
 	}
 	if currency == "" {
 		currency = "USD"

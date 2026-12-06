@@ -7,6 +7,7 @@ import (
 
 	"goshop/internal/order/domain"
 	"goshop/internal/order/model"
+	paymentModel "goshop/internal/payment/model"
 	"goshop/pkg/dbs"
 	"goshop/pkg/paging"
 	"goshop/pkg/utils"
@@ -79,7 +80,7 @@ func (r *orderRepo) GetOrderByID(ctx context.Context, id string, preload bool) (
 		dbs.WithQuery(dbs.NewQuery("id = ?", id)),
 	}
 	if preload {
-		opts = append(opts, dbs.WithPreload([]string{"Lines", "Lines.Product"}))
+		opts = append(opts, dbs.WithPreload([]string{"Lines", "Lines.Product", "Refund"}))
 	}
 
 	if err := r.db.FindOne(ctx, &order, opts...); err != nil {
@@ -92,9 +93,13 @@ func (r *orderRepo) GetOrderByID(ctx context.Context, id string, preload bool) (
 func (r *orderRepo) GetOrderByIDForUpdate(ctx context.Context, id string) (*model.Order, error) {
 	ctx, cancel := context.WithTimeout(ctx, dbs.DatabaseTimeout)
 	defer cancel()
+	return LockOrder(ctx, r.db, id)
+}
 
+// LockOrder uses the caller's deadline when the transaction spans a provider request.
+func LockOrder(ctx context.Context, txDB dbs.Database, id string) (*model.Order, error) {
 	var order model.Order
-	if err := r.db.GetDB().WithContext(ctx).
+	if err := txDB.GetDB().WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where("id = ?", id).
 		First(&order).Error; err != nil {
@@ -116,7 +121,13 @@ func (r *orderRepo) GetAllOrders(ctx context.Context, req *domain.ListOrderReq) 
 	if req.UserID != "" {
 		query = append(query, dbs.NewQuery("user_id = ?", req.UserID))
 	}
-	return r.listOrders(ctx, req, query, []string{"User", "Lines", "Lines.Product"})
+	if req.RefundNeedsAction {
+		query = append(query, dbs.NewQuery(`EXISTS (
+			SELECT 1 FROM payment_refunds
+			WHERE order_id = orders.id AND status = ? AND resolved_at IS NULL
+		)`, paymentModel.RefundStatusFailed))
+	}
+	return r.listOrders(ctx, req, query, []string{"User", "Lines", "Lines.Product", "Refund"})
 }
 
 func (r *orderRepo) listOrders(

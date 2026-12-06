@@ -44,6 +44,14 @@ func (_m *PaymentRepository) Create(ctx context.Context, p *model.Payment) error
 	return ret.Error(0)
 }
 
+func (_m *PaymentRepository) CreateIdempotent(ctx context.Context, p *model.Payment) (bool, error) {
+	ret := _m.Called(ctx, p)
+	if fn, ok := ret.Get(0).(func(context.Context, *model.Payment) (bool, error)); ok {
+		return fn(ctx, p)
+	}
+	return ret.Bool(0), ret.Error(1)
+}
+
 func (_m *PaymentRepository) Update(ctx context.Context, p *model.Payment) error {
 	ret := _m.Called(ctx, p)
 	if fn, ok := ret.Get(0).(func(context.Context, *model.Payment) error); ok {
@@ -70,4 +78,12 @@ func (_m *PaymentRepository) MarkRefundPendingInTx(ctx context.Context, orderID,
 		r0 = ret.Get(0).(*model.PaymentRefund)
 	}
 	return r0, ret.Error(1)
+}
+
+func (_m *PaymentRepository) QueueLateRefundInTx(ctx context.Context, p *model.Payment) error {
+	ret := _m.Called(ctx, p)
+	if fn, ok := ret.Get(0).(func(context.Context, *model.Payment) error); ok {
+		return fn(ctx, p)
+	}
+	return ret.Error(0)
 }

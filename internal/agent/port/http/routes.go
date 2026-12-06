@@ -96,11 +96,12 @@ func Routes(r *gin.RouterGroup, db dbs.Database, validator validation.Validation
 	}
 
 	retriever := rag.NewRetriever(db, embedder, rag.RetrieverConfig{
-		VectorTopK:   cfg.RAGVectorTopK,
-		FTSTopK:      cfg.RAGFTSTopK,
-		FinalTopK:    cfg.RAGFinalTopK,
-		RRFK:         cfg.RAGRRFK,
-		HNSWEfSearch: cfg.RAGHNSWEfSearch,
+		VectorTopK:          cfg.RAGVectorTopK,
+		FTSTopK:             cfg.RAGFTSTopK,
+		FinalTopK:           cfg.RAGFinalTopK,
+		RRFK:                cfg.RAGRRFK,
+		HNSWEfSearch:        cfg.RAGHNSWEfSearch,
+		EmbeddingDimensions: cfg.EmbeddingDimensions,
 	})
 
 	bundleSolver, err := solver.NewSolver(solver.SolverConfig{

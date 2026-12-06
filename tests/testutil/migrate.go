@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -27,7 +28,13 @@ func ApplyMigrations(db dbs.Database) error {
 	if err != nil {
 		return fmt.Errorf("get sql.DB: %w", err)
 	}
-	driver, err := migratepg.WithInstance(sqlDB, &migratepg.Config{})
+	ctx := context.Background()
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("get migration connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	driver, err := migratepg.WithConnection(ctx, conn, &migratepg.Config{})
 	if err != nil {
 		return fmt.Errorf("migrate driver: %w", err)
 	}
@@ -35,6 +42,7 @@ func ApplyMigrations(db dbs.Database) error {
 	if err != nil {
 		return fmt.Errorf("init iofs source: %w", err)
 	}
+	defer func() { _ = srcDriver.Close() }()
 	m, err := migrate.NewWithInstance("iofs", srcDriver, "postgres", driver)
 	if err != nil {
 		return fmt.Errorf("init migrate: %w", err)

@@ -37,7 +37,7 @@ func (h *CouponHandler) CreateCoupon(c *gin.Context) {
 		return
 	}
 
-	coupon, err := h.service.Create(c, &req)
+	coupon, err := h.service.Create(c.Request.Context(), &req)
 	if err != nil {
 		logger.Error("Failed to create coupon: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -57,7 +57,7 @@ func (h *CouponHandler) CreateCoupon(c *gin.Context) {
 //	@Router		/api/v1/coupons/{code} [get]
 func (h *CouponHandler) GetCouponByCode(c *gin.Context) {
 	code := c.Param("code")
-	coupon, err := h.service.GetByCode(c, code)
+	coupon, err := h.service.GetByCode(c.Request.Context(), code)
 	if err != nil {
 		logger.Errorf("Failed to get coupon %s: %s", code, err)
 		apperror.Wrap(apperror.ErrNotFound, err).HTTPError(c)
@@ -90,7 +90,7 @@ func (h *CouponHandler) ListActiveCoupons(c *gin.Context) {
 		return
 	}
 
-	coupons, err := h.service.ListActiveForUser(c, userID)
+	coupons, err := h.service.ListActiveForUser(c.Request.Context(), userID)
 	if err != nil {
 		logger.Error("Failed to list active coupons: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")

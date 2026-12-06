@@ -47,7 +47,7 @@ func TestReservationRepo_FindActiveByOrderID(t *testing.T) {
 	dbm.On("GetDB").Return(g)
 
 	rows := sqlmock.NewRows([]string{"id"}).AddRow("r1")
-	m.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM "stock_reservations" WHERE order_id = $1 AND status = $2`)).
+	m.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM "stock_reservations" WHERE order_id = $1 AND status = $2 ORDER BY id ASC FOR UPDATE`)).
 		WithArgs("o1", string(model.ReservationStatusActive)).WillReturnRows(rows)
 
 	got, err := NewReservationRepository(dbm).FindActiveByOrderID(context.Background(), "o1")

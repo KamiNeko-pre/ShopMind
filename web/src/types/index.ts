@@ -106,6 +106,18 @@ export interface OrderLine {
   updated_at?: string
 }
 
+export interface OrderRefund {
+  status: 'pending' | 'succeeded' | 'failed' | 'resolved'
+  amount: number
+  currency: string
+  admin?: {
+    id: string
+    provider_refund_id?: string
+    resolved_at?: string
+    resolution_reference?: string
+  }
+}
+
 export interface Order {
   id: string
   code: string
@@ -115,7 +127,10 @@ export interface Order {
     email: string
   }
   coupon_code?: string
+  shipping_address?: string
+  note?: string
   status: OrderStatus
+  refund?: OrderRefund
   total_price: number
   discount_amount?: number
   final_price?: number
@@ -213,6 +228,8 @@ export interface AddToCartRequest {
 
 export interface CreateOrderRequest {
   coupon_code?: string
+  shipping_address?: string
+  note?: string
   lines: Array<{
     product_id: string
     quantity: number
@@ -490,6 +507,7 @@ export interface InsufficientStockConflictPayload {
 export interface OrdersQueryParams {
   code?: string
   status?: string
+  refund_needs_action?: boolean
   page?: number
   limit?: number
 }

@@ -38,7 +38,7 @@ func (h *UserHandler) Login(c *gin.Context) {
 		return
 	}
 
-	user, accessToken, refreshToken, err := h.service.Login(c, &req)
+	user, accessToken, refreshToken, err := h.service.Login(c.Request.Context(), &req)
 	if err != nil {
 		logger.Error("Failed to login ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -68,7 +68,7 @@ func (h *UserHandler) Register(c *gin.Context) {
 		return
 	}
 
-	user, accessToken, refreshToken, err := h.service.Register(c, &req)
+	user, accessToken, refreshToken, err := h.service.Register(c.Request.Context(), &req)
 	if err != nil {
 		logger.Error(err.Error())
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -97,7 +97,7 @@ func (h *UserHandler) GetMe(c *gin.Context) {
 		return
 	}
 
-	user, err := h.service.GetUserByID(c, userID)
+	user, err := h.service.GetUserByID(c.Request.Context(), userID)
 	if err != nil {
 		logger.Error(err.Error())
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -114,7 +114,7 @@ func (h *UserHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	accessToken, err := h.service.RefreshToken(c, userID)
+	accessToken, err := h.service.RefreshToken(c.Request.Context(), userID)
 	if err != nil {
 		logger.Error("Failed to refresh token", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -144,7 +144,7 @@ func (h *UserHandler) ChangePassword(c *gin.Context) {
 	}
 
 	userID := c.GetString("userId")
-	err := h.service.ChangePassword(c, userID, &req)
+	err := h.service.ChangePassword(c.Request.Context(), userID, &req)
 	if err != nil {
 		logger.Error(err.Error())
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")

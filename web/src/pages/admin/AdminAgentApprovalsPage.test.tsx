@@ -217,7 +217,8 @@ describe('AdminAgentApprovalsPage', () => {
     expect(chatInputs.length).toBe(0)
   })
 
-  it('approves a proposal with a generated Idempotency-Key UUID', async () => {
+  it('reuses the approval key when the response to the first click is lost', async () => {
+    mockedApproveProposal.mockRejectedValueOnce(new Error('Connection lost'))
     await renderPage()
 
     const approveButtons = Array.from(container.querySelectorAll('button')).filter((btn) =>
@@ -230,12 +231,12 @@ describe('AdminAgentApprovalsPage', () => {
     })
     await flushPromises()
 
-    expect(mockedApproveProposal).toHaveBeenCalledTimes(1)
-    const [calledId, calledKey] = mockedApproveProposal.mock.calls[0]
-    expect(calledId).toBe('prop-refund-1')
-    expect(calledKey).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-    )
+    await act(async () => { approveButtons[0].click() })
+    await flushPromises()
+
+    expect(mockedApproveProposal).toHaveBeenCalledTimes(2)
+    expect(mockedApproveProposal.mock.calls[0][0]).toBe('prop-refund-1')
+    expect(mockedApproveProposal.mock.calls[1]).toEqual(mockedApproveProposal.mock.calls[0])
   })
 
   it('rejects a proposal with an entered reason', async () => {

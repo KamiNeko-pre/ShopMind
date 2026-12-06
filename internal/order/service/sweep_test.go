@@ -15,6 +15,7 @@ import (
 	orderRepo "goshop/internal/order/repository"
 	orderMocks "goshop/internal/order/repository/mocks"
 	serviceMocks "goshop/internal/order/service/mocks"
+	"goshop/pkg/apperror"
 	"goshop/pkg/dbs"
 	dbsMocks "goshop/pkg/dbs/mocks"
 	notifMocks "goshop/pkg/notification/mocks"
@@ -61,23 +62,24 @@ func TestSweep_FindExpiredError(t *testing.T) {
 
 func TestSweep_HappyPathReleasesAndCancels(t *testing.T) {
 	f := newSweepFixture(t)
-	expired := []*model.StockReservation{
-		{ID: "r1", OrderID: "o1", ProductID: "p1", Quantity: 1},
-	}
-	f.reservRepo.On("FindExpired", mock.Anything, mock.Anything, 100).Return(expired, nil).Once()
+	first := &model.StockReservation{ID: "r1", OrderID: "o1", ProductID: "p1", Quantity: 1}
+	second := &model.StockReservation{ID: "r2", OrderID: "o1", ProductID: "p2", Quantity: 3}
+	f.reservRepo.On("FindExpired", mock.Anything, mock.Anything, 1).Return([]*model.StockReservation{first}, nil).Once()
+	f.reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").Return([]*model.StockReservation{second, first}, nil).Once()
 	f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 		Return(&model.Order{ID: "o1", Status: model.OrderStatusPendingPayment, UserID: "u1"}, nil).Once()
 	f.repo.On("GetOrderByID", mock.Anything, "o1", false).
 		Return(&model.Order{ID: "o1", Status: model.OrderStatusCancelled, UserID: "u1"}, nil).Maybe()
 	f.productRepo.On("ReleaseReservation", mock.Anything, "p1", 1).Return(nil).Once()
-	f.reservRepo.On("UpdateStatus", mock.Anything, []string{"r1"}, model.ReservationStatusReleased).Return(nil).Once()
+	f.productRepo.On("ReleaseReservation", mock.Anything, "p2", 3).Return(nil).Once()
+	f.reservRepo.On("UpdateStatus", mock.Anything, []string{"r1", "r2"}, model.ReservationStatusReleased).Return(nil).Once()
 	f.repo.On("UpdateOrder", mock.Anything, mock.Anything).Return(nil).Once()
 	// Notify goroutine
 	f.userRepo.On("GetUserByID", mock.Anything, "u1").Return(nil, nil).Maybe()
 
-	n, err := f.svc.SweepExpiredReservations(context.Background(), 100)
+	n, err := f.svc.SweepExpiredReservations(context.Background(), 1)
 	require.NoError(t, err)
-	require.Equal(t, 1, n)
+	require.Equal(t, 2, n)
 	time.Sleep(20 * time.Millisecond)
 }
 
@@ -87,6 +89,7 @@ func TestSweep_PaymentFailedReleasesAndCancels(t *testing.T) {
 		{ID: "r1", OrderID: "o1", ProductID: "p1", Quantity: 2},
 	}
 	f.reservRepo.On("FindExpired", mock.Anything, mock.Anything, 100).Return(expired, nil).Once()
+	f.reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").Return(expired, nil).Once()
 	f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 		Return(&model.Order{ID: "o1", Status: model.OrderStatusPaymentFailed, UserID: "u1"}, nil).Once()
 	f.repo.On("GetOrderByID", mock.Anything, "o1", false).
@@ -118,8 +121,25 @@ func TestSweep_SkipsNonPendingOrder(t *testing.T) {
 
 	n, err := f.svc.SweepExpiredReservations(context.Background(), 100)
 	require.NoError(t, err)
-	require.Equal(t, 1, n)
+	require.Zero(t, n)
 	time.Sleep(20 * time.Millisecond)
+}
+
+func TestAdminStatusUpdate_RejectsPaymentAndPaidCancellation(t *testing.T) {
+	for _, status := range []model.OrderStatus{model.OrderStatusPaid, model.OrderStatusCancelled, model.OrderStatusPaymentFailed} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newSweepFixture(t)
+			if status == model.OrderStatusCancelled {
+				f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
+					Return(&model.Order{ID: "o1", UserID: "u1", Status: model.OrderStatusPaid}, nil).Once()
+			}
+
+			order, err := f.svc.UpdateOrderStatus(context.Background(), "o1", status)
+			require.ErrorIs(t, err, apperror.ErrInvalidStatus)
+			require.Nil(t, order)
+			f.repo.AssertNotCalled(t, "UpdateOrder", mock.Anything, mock.Anything)
+		})
+	}
 }
 
 func TestSweep_TxErrorIsLoggedNotReturned(t *testing.T) {
@@ -128,6 +148,7 @@ func TestSweep_TxErrorIsLoggedNotReturned(t *testing.T) {
 		{ID: "r1", OrderID: "o1", ProductID: "p1", Quantity: 1},
 	}
 	f.reservRepo.On("FindExpired", mock.Anything, mock.Anything, 100).Return(expired, nil).Once()
+	f.reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").Return(expired, nil).Once()
 	f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 		Return(&model.Order{ID: "o1", Status: model.OrderStatusPendingPayment}, nil).Once()
 	f.productRepo.On("ReleaseReservation", mock.Anything, "p1", 1).Return(errors.New("locked")).Once()
@@ -145,6 +166,7 @@ func TestSweep_OrphanedReservation_StillReleasesAndDoesNotError(t *testing.T) {
 	f.reservRepo.On("FindExpired", mock.Anything, mock.Anything, 100).Return(expired, nil).Once()
 	// Order row is missing — GetOrderByIDForUpdate returns ErrRecordNotFound.
 	f.repo.On("GetOrderByIDForUpdate", mock.Anything, "ghost").Return(nil, gorm.ErrRecordNotFound).Once()
+	f.reservRepo.On("FindActiveByOrderID", mock.Anything, "ghost").Return(expired, nil).Once()
 	// Sweeper should still release the held stock and mark the reservation released.
 	f.productRepo.On("ReleaseReservation", mock.Anything, "p1", 2).Return(nil).Once()
 	f.reservRepo.On("UpdateStatus", mock.Anything, []string{"r1"}, model.ReservationStatusReleased).Return(nil).Once()
@@ -162,6 +184,7 @@ func TestSweep_ReservationAlreadyReleased_IsTolerated(t *testing.T) {
 		{ID: "r1", OrderID: "o1", ProductID: "p1", Quantity: 1},
 	}
 	f.reservRepo.On("FindExpired", mock.Anything, mock.Anything, 100).Return(expired, nil).Once()
+	f.reservRepo.On("FindActiveByOrderID", mock.Anything, "o1").Return(expired, nil).Once()
 	f.repo.On("GetOrderByIDForUpdate", mock.Anything, "o1").
 		Return(&model.Order{ID: "o1", Status: model.OrderStatusPendingPayment, UserID: "u1"}, nil).Once()
 	f.repo.On("GetOrderByID", mock.Anything, "o1", false).

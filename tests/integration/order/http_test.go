@@ -53,7 +53,9 @@ func TestOrderAPI_PlaceOrderSuccess(t *testing.T) {
 			},
 		},
 	}
-	writer := makeRequest("POST", "/api/v1/orders", req, accessToken())
+	token := accessToken()
+	header := http.Header{"Idempotency-Key": {"checkout-order-integration"}}
+	writer := makeRequest("POST", "/api/v1/orders", req, token, header)
 	var res domain.Order
 	parseResponseResult(writer.Body.Bytes(), &res)
 	assert.Equal(t, http.StatusOK, writer.Code)
@@ -67,6 +69,20 @@ func TestOrderAPI_PlaceOrderSuccess(t *testing.T) {
 	assert.Equal(t, req.Lines[1].ProductID, res.Lines[1].Product.ID)
 	assert.Equal(t, req.Lines[1].Quantity, res.Lines[1].Quantity)
 	assert.Equal(t, float64(6), res.Lines[1].Price)
+
+	req.Lines[0], req.Lines[1] = req.Lines[1], req.Lines[0]
+	replayed := makeRequest("POST", "/api/v1/orders", req, token, header)
+	var sameOrder domain.Order
+	parseResponseResult(replayed.Body.Bytes(), &sameOrder)
+	assert.Equal(t, http.StatusOK, replayed.Code)
+	assert.Equal(t, res.ID, sameOrder.ID)
+	assert.NoError(t, dbTest.GetDB().First(&p1, "id = ?", p1.ID).Error)
+	assert.Equal(t, 2, p1.ReservedQuantity)
+
+	req.ShippingAddress = "Changed address"
+	conflict := makeRequest("POST", "/api/v1/orders", req, token, header)
+	assert.Equal(t, http.StatusConflict, conflict.Code)
+	assert.Contains(t, conflict.Body.String(), "ORDER_IDEMPOTENCY_CONFLICT")
 }
 
 func TestOrderAPI_PlaceOrderInvalidFieldType(t *testing.T) {

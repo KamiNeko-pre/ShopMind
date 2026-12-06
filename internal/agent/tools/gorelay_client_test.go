@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -148,6 +149,63 @@ func TestGoRelayClient_MCPSSEResponseWithInitializeHandshake(t *testing.T) {
 	assert.Equal(t, SourceGoRelayReplay, res.Source)
 	assert.Equal(t, "cap-sse-001", res.EvidenceID)
 	assert.InDelta(t, 939.00, res.Price, 0.001)
+}
+
+func TestGoRelayClient_UsesNestedCaptureEvidenceAndFallsBackOnMissingPrice(t *testing.T) {
+	const target = "https://price-bench.example/prod-004.html"
+	const finalURL = "https://price-bench.example/redirected.html"
+	tests := []struct {
+		name       string
+		structured bool
+		content    string
+		evidence   string
+		price      float64
+		source     string
+	}{
+		{"text envelope", false, "# Headphones\nVerified price: $249.99", "cap-nested", 249.99, SourceGoRelayReplay},
+		{"structured envelope", true, "# Headphones\nVerified price: $259.99", "cap-nested", 259.99, SourceGoRelayReplay},
+		{"price missing", false, "# Coming Soon\nCheck back later", "snap-prod-004-clean", 299.99, SourceOfflineSnapshot},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				payload := map[string]any{"data": map[string]any{
+					"content": tc.content, "capture_ref": "cap-nested", "final_url": finalURL,
+				}}
+				result := map[string]any{}
+				if tc.structured {
+					result["structuredContent"] = payload
+				} else {
+					raw, err := json.Marshal(payload)
+					require.NoError(t, err)
+					result["content"] = []mcpContentBlock{{Type: "text", Text: string(raw)}}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+			}))
+			defer srv.Close()
+			client := NewGoRelayClient(config.Schema{GoRelayMCPEndpoint: srv.URL, GoRelaySnapshotDir: repoSnapshotDir()})
+			res, err := client.FetchPrice(context.Background(), target)
+			require.NoError(t, err)
+			assert.Equal(t, tc.source, res.Source)
+			assert.Equal(t, tc.evidence, res.EvidenceID)
+			assert.InDelta(t, tc.price, res.Price, 0.001)
+			if tc.source == SourceGoRelayReplay {
+				assert.Equal(t, tc.content, res.RawText)
+				assert.Equal(t, finalURL, res.URL)
+				assert.Equal(t, "Headphones", res.Title)
+			}
+		})
+	}
+	t.Run("snapshot with no price", func(t *testing.T) {
+		dir := t.TempDir()
+		snapshot := []byte(`{"url":"https://price-bench.example/prod-004.html","raw_text":"Coming soon"}`)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "missing-price.json"), snapshot, 0o600))
+		client := NewGoRelayClient(config.Schema{GoRelaySnapshotDir: dir})
+		result, err := client.FetchPrice(context.Background(), target)
+		require.ErrorIs(t, err, ErrSnapshotNotFound)
+		require.Nil(t, result)
+	})
 }
 
 func TestGoRelayClient_FallbackOnHTTP500AndTimeout(t *testing.T) {

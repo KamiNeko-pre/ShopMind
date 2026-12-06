@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Clock, CreditCard, Loader2 } from 'lucide-react'
@@ -7,6 +7,7 @@ import { Clock, CreditCard, Loader2 } from 'lucide-react'
 import { paymentsApi } from '@/api/payments'
 import { ordersApi } from '@/api/orders'
 import LoadingSpinner from '@/components/LoadingSpinner'
+import type { Order } from '@/types'
 
 // PaymentPage hosts the Stripe PaymentElement after an order has been placed but before
 // payment clears. We deliberately delay loading @stripe/stripe-js until the publishable key
@@ -22,7 +23,7 @@ interface StripeLike {
 }
 
 interface StripeElementsLike {
-  create(type: string): { mount(selector: string): void }
+  create(type: string): { mount(selector: string): void; destroy(): void }
   submit(): Promise<{ error?: { message?: string } }>
 }
 
@@ -58,10 +59,22 @@ export default function PaymentPage() {
     queryFn: paymentsApi.publicConfig,
   })
 
-  const { data: intent, isLoading: intentLoading } = useQuery({
+  // Poll until payment is confirmed or the order is cancelled.
+  const { data: order } = useQuery({
+    queryKey: ['order', orderId],
+    queryFn: () => ordersApi.getOrder(orderId!),
+    enabled: !!orderId,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status
+      return status === 'paid' || status === 'cancelled' ? false : 3000
+    },
+  })
+  const orderCancelled = order?.status === 'cancelled'
+
+  const { data: intent, isLoading: intentLoading, error: intentError } = useQuery({
     queryKey: ['payment-intent', orderId],
     queryFn: () => paymentsApi.createIntent(orderId!),
-    enabled: !!orderId,
+    enabled: !!orderId && !orderCancelled,
   })
 
   // Reservation TTL is 15 minutes from order creation. We approximate from order.created_at;
@@ -69,39 +82,34 @@ export default function PaymentPage() {
   // so the customer knows why the payment form may stop accepting input.
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
+    if (orderCancelled) return
     const t = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(t)
-  }, [])
-
-  // Poll order status so the UI flips to "paid" once the webhook lands server-side.
-  const { data: order } = useQuery({
-    queryKey: ['order', orderId],
-    queryFn: () => ordersApi.getOrder(orderId!),
-    enabled: !!orderId,
-    refetchInterval: (q) => (q.state.data?.status === 'paid' ? false : 3000),
-  })
+  }, [orderCancelled])
 
   useEffect(() => {
-    if (!cfg?.stripe_publishable_key || !intent?.client_secret) return
-    let cancelled = false
+    if (orderCancelled || !cfg?.stripe_publishable_key || !intent?.client_secret) return
+    let disposed = false
+    let paymentElement: ReturnType<StripeElementsLike['create']> | undefined
     ;(async () => {
       try {
         await loadStripeJS()
-        if (cancelled || !window.Stripe) return
+        if (disposed || !window.Stripe) return
         const s = window.Stripe(cfg.stripe_publishable_key)
         const els = s.elements({ clientSecret: intent.client_secret })
-        const card = els.create('payment')
-        card.mount('#payment-element')
+        paymentElement = els.create('payment')
+        paymentElement.mount('#payment-element')
         setStripe(s)
         setElements(els)
       } catch (e) {
-        toast.error((e as Error).message)
+        if (!disposed) toast.error((e as Error).message)
       }
     })()
     return () => {
-      cancelled = true
+      disposed = true
+      paymentElement?.destroy()
     }
-  }, [cfg?.stripe_publishable_key, intent?.client_secret])
+  }, [cfg?.stripe_publishable_key, intent?.client_secret, orderCancelled])
 
   useEffect(() => {
     if (order?.status === 'paid') {
@@ -109,33 +117,43 @@ export default function PaymentPage() {
       // Drop any stale list cache so the orders page reflects the new paid order on next mount.
       queryClient.invalidateQueries({ queryKey: ['orders'] })
       navigate(`/orders/${orderId}`, { replace: true })
+    } else if (order?.status === 'payment_failed' || order?.status === 'cancelled') {
+      setAwaitingWebhook(false)
+      setWebhookWaitStart(null)
     }
   }, [order?.status, orderId, navigate, queryClient])
 
   const handlePay = async () => {
-    if (!stripe || !elements) return
+    // The order can be cancelled while Stripe is validating or confirming the form.
+    const isCancelled = () => queryClient.getQueryData<Order>(['order', orderId])?.status === 'cancelled'
+    if (!stripe || !elements || isCancelled()) return
     setSubmitting(true)
-    const submitResult = await elements.submit()
-    if (submitResult.error) {
-      toast.error(submitResult.error.message || 'payment input invalid')
+    try {
+      const submitResult = await elements.submit()
+      if (isCancelled()) return
+      if (submitResult.error) {
+        toast.error(submitResult.error.message || 'payment input invalid')
+        return
+      }
+      const result = await stripe.confirmPayment({
+        elements,
+        confirmParams: { return_url: window.location.origin + `/orders/${orderId}` },
+        redirect: 'if_required',
+      })
+      if (isCancelled()) return
+      if (result.error) {
+        toast.error(result.error.message || 'payment failed')
+        return
+      }
+      // PaymentIntent typically returns "succeeded" or "processing"; webhook confirms server-side.
+      toast.success('Payment submitted, waiting for confirmation…')
+      setAwaitingWebhook(true)
+      setWebhookWaitStart(Date.now())
+    } catch (error) {
+      if (!isCancelled()) toast.error(error instanceof Error ? error.message : 'payment failed')
+    } finally {
       setSubmitting(false)
-      return
     }
-    const result = await stripe.confirmPayment({
-      elements,
-      confirmParams: { return_url: window.location.origin + `/orders/${orderId}` },
-      redirect: 'if_required',
-    })
-    if (result.error) {
-      toast.error(result.error.message || 'payment failed')
-      setSubmitting(false)
-      return
-    }
-    // PaymentIntent typically returns "succeeded" or "processing"; webhook confirms server-side.
-    toast.success('Payment submitted, waiting for confirmation…')
-    setSubmitting(false)
-    setAwaitingWebhook(true)
-    setWebhookWaitStart(Date.now())
   }
 
   // If we've been waiting on the webhook for too long, the most common cause locally is
@@ -143,7 +161,26 @@ export default function PaymentPage() {
   const webhookSlow =
     awaitingWebhook && webhookWaitStart !== null && now - webhookWaitStart > 20_000
 
+  if (orderCancelled) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-12">
+        <h1 className="text-2xl font-bold text-gray-900">Order cancelled</h1>
+        <Link to={`/orders/${orderId}`} className="btn-secondary mt-4 inline-flex">View order</Link>
+      </div>
+    )
+  }
+
   if (intentLoading) return <LoadingSpinner className="min-h-[400px]" size="lg" />
+
+  if (intentError) {
+    const apiError = (intentError as { response?: { data?: { error?: { message?: string } } } }).response?.data?.error
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-12">
+        <p role="alert">{apiError?.message ?? 'Could not start payment. Try opening the order again.'}</p>
+        <Link to={`/orders/${orderId}`} className="btn-secondary mt-4 inline-flex">View order</Link>
+      </div>
+    )
+  }
 
   const deadlineMs = order?.created_at
     ? new Date(order.created_at).getTime() + 15 * 60 * 1000
@@ -212,9 +249,9 @@ export default function PaymentPage() {
         </p>
       )}
 
-      {order?.status === 'payment_failed' && (
+      {order?.status === 'payment_failed' && !expired && (
         <p className="mt-4 text-sm text-red-600">
-          Payment failed. The order will be auto-cancelled and stock released shortly.
+          Payment failed. You can try again before the reservation expires.
         </p>
       )}
     </div>

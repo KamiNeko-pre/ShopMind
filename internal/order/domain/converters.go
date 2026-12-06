@@ -28,22 +28,30 @@ func OrderFromModel(m *model.Order) *Order {
 		return nil
 	}
 	out := &Order{
-		ID:             m.ID,
-		Code:           m.Code,
-		UserID:         m.UserID,
-		TotalPrice:     m.TotalPrice,
-		DiscountAmount: m.DiscountAmount,
-		FinalPrice:     m.FinalPrice,
-		CouponCode:     m.CouponCode,
-		Status:         string(m.Status),
-		Lines:          OrderLinesFromModel(m.Lines),
-		CreatedAt:      m.CreatedAt,
-		UpdatedAt:      m.UpdatedAt,
+		ID:              m.ID,
+		Code:            m.Code,
+		UserID:          m.UserID,
+		TotalPrice:      m.TotalPrice,
+		DiscountAmount:  m.DiscountAmount,
+		FinalPrice:      m.FinalPrice,
+		CouponCode:      m.CouponCode,
+		ShippingAddress: m.ShippingAddress,
+		Note:            m.Note,
+		Status:          string(m.Status),
+		Lines:           OrderLinesFromModel(m.Lines),
+		CreatedAt:       m.CreatedAt,
+		UpdatedAt:       m.UpdatedAt,
 	}
 	if m.User != nil {
 		out.User = &OrderUser{
 			ID:    m.User.ID,
 			Email: m.User.Email,
+		}
+	}
+	if refund := m.Refund; refund != nil {
+		out.Refund = &OrderRefund{Status: string(refund.Status), Amount: refund.Amount, Currency: refund.Currency}
+		if refund.ResolvedAt != nil {
+			out.Refund.Status = "resolved"
 		}
 	}
 	return out
@@ -55,6 +63,22 @@ func OrdersFromModel(rows []*model.Order) []*Order {
 		out[i] = OrderFromModel(r)
 	}
 	return out
+}
+
+func AdminOrdersFromModel(rows []*model.Order) []*Order {
+	orders := OrdersFromModel(rows)
+	for i, row := range rows {
+		if row != nil && row.Refund != nil {
+			refund := row.Refund
+			orders[i].Refund.Admin = &OrderRefundAdmin{
+				ID:                  refund.ID,
+				ProviderRefundID:    refund.ProviderRefundID,
+				ResolvedAt:          refund.ResolvedAt,
+				ResolutionReference: refund.ResolutionReference,
+			}
+		}
+	}
+	return orders
 }
 
 func OrderLineFromModel(m *model.OrderLine) *OrderLine {

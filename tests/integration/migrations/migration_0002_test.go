@@ -36,7 +36,7 @@ func TestMigration0002_RoundtripIndexesAndFTS(t *testing.T) {
 	require.NoError(t, err)
 
 	// 1. Up: 0001 + 0002
-	require.NoError(t, m.Up())
+	require.NoError(t, m.Migrate(2))
 	ver, dirty, err := m.Version()
 	require.NoError(t, err)
 	assert.Equal(t, uint(2), ver)
@@ -68,7 +68,7 @@ func TestMigration0002_RoundtripIndexesAndFTS(t *testing.T) {
 	assert.False(t, colExists, "coupons.assigned_user_id should be dropped after 0002 down")
 
 	// 3. Re-up 0002
-	require.NoError(t, m.Up())
+	require.NoError(t, m.Migrate(2))
 	ver, dirty, err = m.Version()
 	require.NoError(t, err)
 	assert.Equal(t, uint(2), ver)
@@ -116,4 +116,70 @@ func TestMigration0002_RoundtripIndexesAndFTS(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "kc-test-1", hitID, "expected FTS hit for query %q (tsquery=%q)", query, tsQuery)
 	}
+}
+
+func TestMigration0008_EmbeddingDim512Roundtrip(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.StartPostgres(ctx, t)
+	gormDB := db.GetDB()
+
+	sqlDB, err := gormDB.DB()
+	require.NoError(t, err)
+
+	driver, err := migratepg.WithInstance(sqlDB, &migratepg.Config{})
+	require.NoError(t, err)
+
+	srcDriver, err := iofs.New(migrations.Files, ".")
+	require.NoError(t, err)
+
+	m, err := migrate.NewWithInstance("iofs", srcDriver, "postgres", driver)
+	require.NoError(t, err)
+
+	assertEmbeddingColType := func(expectedType string) {
+		t.Helper()
+		var colType string
+		err := gormDB.Raw(`
+			SELECT format_type(a.atttypid, a.atttypmod)
+			FROM pg_attribute a
+			JOIN pg_class c ON c.oid = a.attrelid
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = 'public'
+			  AND c.relname = 'knowledge_chunks'
+			  AND a.attname = 'embedding'
+			  AND NOT a.attisdropped
+		`).Scan(&colType).Error
+		require.NoError(t, err)
+		assert.Equal(t, expectedType, colType)
+
+		var idxExists bool
+		err = gormDB.Raw(`
+			SELECT EXISTS (
+				SELECT 1 FROM pg_indexes
+				WHERE schemaname = 'public' AND indexname = 'idx_knowledge_chunks_embedding_hnsw'
+			)
+		`).Scan(&idxExists).Error
+		require.NoError(t, err)
+		assert.True(t, idxExists)
+	}
+
+	require.NoError(t, m.Migrate(8))
+	ver, dirty, err := m.Version()
+	require.NoError(t, err)
+	assert.Equal(t, uint(8), ver)
+	assert.False(t, dirty)
+	assertEmbeddingColType("vector(512)")
+
+	require.NoError(t, m.Steps(-1))
+	ver, dirty, err = m.Version()
+	require.NoError(t, err)
+	assert.Equal(t, uint(7), ver)
+	assert.False(t, dirty)
+	assertEmbeddingColType("vector(1536)")
+
+	require.NoError(t, m.Migrate(8))
+	ver, dirty, err = m.Version()
+	require.NoError(t, err)
+	assert.Equal(t, uint(8), ver)
+	assert.False(t, dirty)
+	assertEmbeddingColType("vector(512)")
 }

@@ -3,8 +3,10 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"goshop/internal/agent/model"
@@ -23,6 +25,7 @@ var ErrDuplicateCompensationProposal = errors.New("duplicate compensation coupon
 // ProposalRepository manages agent_action_proposals persistence and row-level locking.
 type ProposalRepository interface {
 	Create(ctx context.Context, p *model.AgentActionProposal) error
+	CreateInTx(ctx context.Context, txDB dbs.Database, p *model.AgentActionProposal) error
 	GetByID(ctx context.Context, id string) (*model.AgentActionProposal, error)
 	GetByIDForUpdate(ctx context.Context, txDB dbs.Database, id string) (*model.AgentActionProposal, error)
 	UpdateInTx(ctx context.Context, txDB dbs.Database, p *model.AgentActionProposal) error
@@ -43,7 +46,22 @@ func (r *proposalRepo) Create(ctx context.Context, p *model.AgentActionProposal)
 	if p == nil {
 		return errors.New("proposal repository: proposal is nil")
 	}
-	err := r.db.GetDB().WithContext(ctx).Create(p).Error
+	if p.ActionType != model.ActionTypeIssueCompCoupon || p.OrderID == nil {
+		return r.CreateInTx(ctx, r.db, p)
+	}
+	return r.db.RunInTx(ctx, func(txDB dbs.Database) error {
+		if err := txDB.GetDB().WithContext(ctx).Model(&model.AgentActionProposal{}).
+			Where("action_type = ? AND order_id = ? AND status = ? AND expires_at <= ?",
+				p.ActionType, *p.OrderID, model.ProposalStatusPending, time.Now().UTC()).
+			Update("status", model.ProposalStatusExpired).Error; err != nil {
+			return err
+		}
+		return r.CreateInTx(ctx, txDB, p)
+	})
+}
+
+func (r *proposalRepo) CreateInTx(ctx context.Context, txDB dbs.Database, p *model.AgentActionProposal) error {
+	err := txDB.GetDB().WithContext(ctx).Create(p).Error
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraintOneCompCouponPerOrder {
@@ -94,6 +112,12 @@ func (r *proposalRepo) ListBySession(ctx context.Context, sessionID string) ([]*
 		Find(&proposals).Error; err != nil {
 		return nil, err
 	}
+	now := time.Now().UTC()
+	for _, proposal := range proposals {
+		if proposal.Status == model.ProposalStatusPending && !proposal.ExpiresAt.After(now) {
+			proposal.Status = model.ProposalStatusExpired
+		}
+	}
 	return proposals, nil
 }
 
@@ -108,23 +132,37 @@ func (r *proposalRepo) ListAdminQueue(ctx context.Context, status string, limit,
 		offset = 0
 	}
 
-	base := r.db.GetDB().WithContext(ctx).
-		Model(&model.AgentActionProposal{}).
-		Where("required_role = ? AND status = ?", model.RequiredRoleAdmin, status)
+	now := time.Now().UTC()
+	base := func() *gorm.DB {
+		q := r.db.GetDB().WithContext(ctx).Model(&model.AgentActionProposal{}).
+			Where("required_role = ?", model.RequiredRoleAdmin)
+		switch status {
+		case model.ProposalStatusPending:
+			return q.Where("status = ? AND expires_at > ?", status, now)
+		case model.ProposalStatusExpired:
+			return q.Where("status = ? OR (status = ? AND expires_at <= ?)", status, model.ProposalStatusPending, now)
+		default:
+			return q.Where("status = ?", status)
+		}
+	}
 
 	var total int64
-	if err := base.Count(&total).Error; err != nil {
+	if err := base().Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
 	var proposals []*model.AgentActionProposal
-	if err := r.db.GetDB().WithContext(ctx).
-		Where("required_role = ? AND status = ?", model.RequiredRoleAdmin, status).
+	if err := base().
 		Order("created_at DESC").
 		Limit(limit).
 		Offset(offset).
 		Find(&proposals).Error; err != nil {
 		return nil, 0, err
+	}
+	if status == model.ProposalStatusExpired {
+		for _, proposal := range proposals {
+			proposal.Status = model.ProposalStatusExpired
+		}
 	}
 	return proposals, total, nil
 }

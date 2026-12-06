@@ -73,6 +73,9 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 
 		result.TotalSteps = step
 		llmResp, llmLatency, err := r.invokeLLM(ctx, step, messages, toolDefs, req, emit)
+		if err == nil && (llmResp.FinishReason == "length" || llmResp.FinishReason == "content_filter") {
+			err = fmt.Errorf("模型未生成完整回复（%s）", llmResp.FinishReason)
+		}
 		if err != nil {
 			result.Spans = append(result.Spans, SpanRecord{
 				StepNo:    step,
@@ -665,7 +668,7 @@ func (r *Runner) invokeLLM(
 	if err := ctx.Err(); err != nil {
 		return nil, time.Since(start).Milliseconds(), err
 	}
-	if !sawDone && contentBuf.Len() == 0 && len(accToolCalls) == 0 {
+	if !sawDone {
 		return nil, time.Since(start).Milliseconds(), errors.New("llm stream ended without completion event")
 	}
 

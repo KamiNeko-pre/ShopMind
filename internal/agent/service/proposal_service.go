@@ -97,6 +97,11 @@ type storedConfirmResult struct {
 	Coupon        *orderModel.Coupon          `json:"coupon,omitempty"`
 }
 
+type storedProposalConflict struct {
+	Stock        *InsufficientStockConflictError `json:"stock,omitempty"`
+	QuoteMessage string                          `json:"quote_message,omitempty"`
+}
+
 // ProposalService manages HITL proposal confirmation, rejection, admin queue listing, and trace reads.
 type ProposalService interface {
 	ConfirmProposal(ctx context.Context, proposalID, actorID, actorRole, idempotencyKey string) (*ConfirmProposalResult, error)
@@ -215,6 +220,10 @@ func (s *proposalService) ConfirmProposal(
 			result = decodeReplayResult(lockedProposal)
 			return nil
 		}
+		if conflict := replayProposalConflict(lockedProposal, idempotencyKey); conflict != nil {
+			terminalErr = conflict
+			return nil
+		}
 
 		if lockedProposal.Status != model.ProposalStatusPending {
 			return apperror.WrapMessage(
@@ -280,6 +289,11 @@ func (s *proposalService) ConfirmProposal(
 		case model.ActionTypePlaceOrder:
 			order, err := s.executePlaceOrderInTx(ctx, txDB, lockedProposal)
 			if err != nil {
+				if errors.Is(err, orderSvc.ErrQuoteChanged) {
+					terminalErr = err
+					return s.saveProposalConflict(ctx, txDB, lockedProposal, idempotencyKey,
+						storedProposalConflict{QuoteMessage: err.Error()}, err.Error())
+				}
 				return err
 			}
 			stored.Order = order
@@ -338,19 +352,20 @@ func (s *proposalService) ConfirmProposal(
 	if txErr != nil {
 		var stockErr *orderSvc.InsufficientStockError
 		if errors.As(txErr, &stockErr) || errors.Is(txErr, orderRepo.ErrInsufficientStock) {
-			return nil, s.handleInsufficientStockConflict(ctx, proposalID, stockErr)
+			return nil, s.handleInsufficientStockConflict(ctx, proposalID, idempotencyKey, stockErr)
 		}
 		return nil, txErr
 	}
 
 	if terminalErr != nil {
+		s.bestEffortSyncSessionAfterConfirm(lockedProposal, nil)
 		return nil, terminalErr
 	}
 
 	if !replayed {
 		testFaultPoint("after_commit")
-		s.bestEffortSyncSessionAfterConfirm(lockedProposal, result)
 	}
+	s.bestEffortSyncSessionAfterConfirm(lockedProposal, result)
 
 	return result, nil
 }
@@ -364,6 +379,18 @@ func (s *proposalService) executePlaceOrderInTx(
 	if err := json.Unmarshal(proposal.PayloadJSON, &payload); err != nil {
 		return nil, fmt.Errorf("decode place_order payload: %w", err)
 	}
+	var quote struct {
+		FinalPrice *float64 `json:"final_price"`
+		Budget     *float64 `json:"budget"`
+	}
+	if len(proposal.DryRunResultJSON) > 0 {
+		if err := json.Unmarshal(proposal.DryRunResultJSON, &quote); err != nil {
+			return nil, fmt.Errorf("decode place_order quote: %w", err)
+		}
+	}
+	if quote.Budget != nil && *quote.Budget <= 0 {
+		quote.Budget = nil
+	}
 	reqLines := make([]domain.PlaceOrderLineReq, 0, len(payload.Lines))
 	for _, l := range payload.Lines {
 		if l.Quantity <= 0 {
@@ -375,9 +402,13 @@ func (s *proposalService) executePlaceOrderInTx(
 		})
 	}
 	return s.orderSvc.PlaceOrderInTx(ctx, txDB, &domain.PlaceOrderReq{
-		UserID:     proposal.ActorUserID,
-		CouponCode: payload.CouponCode,
-		Lines:      reqLines,
+		UserID:             proposal.ActorUserID,
+		CouponCode:         payload.CouponCode,
+		Lines:              reqLines,
+		ShippingAddress:    payload.ShippingAddress,
+		Note:               payload.Note,
+		ExpectedFinalPrice: quote.FinalPrice,
+		MaxFinalPrice:      quote.Budget,
 	})
 }
 
@@ -441,21 +472,12 @@ func (s *proposalService) executeIssueCompCouponInTx(
 
 func (s *proposalService) handleInsufficientStockConflict(
 	ctx context.Context,
-	proposalID string,
+	proposalID, idempotencyKey string,
 	stockErr *orderSvc.InsufficientStockError,
 ) error {
-	conflictPID := ""
-	conflictQty := 0
-	if stockErr != nil {
-		conflictPID = stockErr.ProductID
-		conflictQty = stockErr.Requested
-	}
-
-	var (
-		original     *model.AgentActionProposal
-		transitioned bool
-	)
-	if markErr := s.db.RunInTx(ctx, func(txDB dbs.Database) error {
+	var original *model.AgentActionProposal
+	var outcome error
+	err := s.db.RunInTx(ctx, func(txDB dbs.Database) error {
 		p, err := s.proposalRepo.GetByIDForUpdate(ctx, txDB, proposalID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -463,28 +485,44 @@ func (s *proposalService) handleInsufficientStockConflict(
 			}
 			return err
 		}
-		if p.Status != model.ProposalStatusPending {
+		if replayed := replayProposalConflict(p, idempotencyKey); replayed != nil {
+			outcome = replayed
 			return nil
 		}
-		p.Status = model.ProposalStatusConflicted
-		msg := fmt.Sprintf("insufficient stock for product %s", conflictPID)
-		p.ErrorMessage = &msg
-		if err := s.proposalRepo.UpdateInTx(ctx, txDB, p); err != nil {
+		if p.Status != model.ProposalStatusPending {
+			return ErrProposalConflict
+		}
+		conflict, err := s.buildInsufficientStockConflict(ctx, txDB, p, stockErr)
+		if err != nil {
+			return err
+		}
+		if err := s.saveProposalConflict(ctx, txDB, p, idempotencyKey, storedProposalConflict{Stock: conflict}, conflict.Message); err != nil {
 			return err
 		}
 		original = p
-		transitioned = true
+		outcome = conflict
 		return nil
-	}); markErr != nil {
-		return markErr
+	})
+	if err != nil {
+		return err
 	}
+	if stock, ok := outcome.(*InsufficientStockConflictError); ok && stock.ReplanProposal == nil && original != nil {
+		s.bestEffortSyncSessionAfterConfirm(original, nil)
+	}
+	return outcome
+}
 
-	if !transitioned || original == nil {
-		return apperror.WrapMessage(
-			ErrProposalConflict,
-			ErrProposalConflict,
-			"proposal is already conflicted or no longer pending_approval",
-		)
+func (s *proposalService) buildInsufficientStockConflict(
+	ctx context.Context,
+	txDB dbs.Database,
+	original *model.AgentActionProposal,
+	stockErr *orderSvc.InsufficientStockError,
+) (*InsufficientStockConflictError, error) {
+	conflictPID := ""
+	conflictQty := 0
+	if stockErr != nil {
+		conflictPID = stockErr.ProductID
+		conflictQty = stockErr.Requested
 	}
 
 	outErr := &InsufficientStockConflictError{
@@ -496,16 +534,14 @@ func (s *proposalService) handleInsufficientStockConflict(
 	var payload model.PlaceOrderPayload
 	if err := json.Unmarshal(original.PayloadJSON, &payload); err != nil {
 		outErr.ReplanError = fmt.Sprintf("decode original payload: %v", err)
-		s.bestEffortSetSessionActive(original.SessionID)
-		return outErr
+		return outErr, nil
 	}
 
 	var dryRun tools.PlaceOrderDryRun
 	if len(original.DryRunResultJSON) > 0 {
 		if err := json.Unmarshal(original.DryRunResultJSON, &dryRun); err != nil {
 			outErr.ReplanError = fmt.Sprintf("decode original dry-run constraints: %v", err)
-			s.bestEffortSetSessionActive(original.SessionID)
-			return outErr
+			return outErr, nil
 		}
 	}
 
@@ -526,8 +562,7 @@ func (s *proposalService) handleInsufficientStockConflict(
 
 	if s.replanner == nil || conflictPID == "" || len(payload.Lines) == 0 {
 		outErr.ReplanError = solver.ErrNoSubstituteWithinConstraints.Error()
-		s.bestEffortSetSessionActive(original.SessionID)
-		return outErr
+		return outErr, nil
 	}
 
 	origLines := make([]solver.OrderLineInput, 0, len(payload.Lines))
@@ -557,10 +592,12 @@ func (s *proposalService) handleInsufficientStockConflict(
 		AvoidKeywords:     dryRun.AvoidKeywords,
 	})
 	if replanErr != nil {
+		if !errors.Is(replanErr, solver.ErrNoSubstituteWithinConstraints) {
+			return nil, replanErr
+		}
 		outErr.ReplanError = replanErr.Error()
 		outErr.Message = fmt.Sprintf("商品 %s 库存不足，且约束内暂无合法平替：%s", conflictPID, replanErr.Error())
-		s.bestEffortSetSessionActive(original.SessionID)
-		return outErr
+		return outErr, nil
 	}
 
 	newLines := make([]model.PlaceOrderLinePayload, 0, len(sol.Lines))
@@ -579,8 +616,7 @@ func (s *proposalService) handleInsufficientStockConflict(
 		Note:            payload.Note,
 	})
 	if err != nil {
-		outErr.ReplanError = err.Error()
-		return outErr
+		return nil, err
 	}
 
 	newDryRunBytes, err := json.Marshal(map[string]any{
@@ -598,8 +634,7 @@ func (s *proposalService) handleInsufficientStockConflict(
 		"savings_reason":              sol.SavingsReason,
 	})
 	if err != nil {
-		outErr.ReplanError = err.Error()
-		return outErr
+		return nil, err
 	}
 
 	replanProposal := &model.AgentActionProposal{
@@ -614,15 +649,14 @@ func (s *proposalService) handleInsufficientStockConflict(
 		Status:              model.ProposalStatusPending,
 		ExpiresAt:           time.Now().UTC().Add(time.Duration(s.cfg.AgentProposalTTLMinutes) * time.Minute),
 	}
-	if err := s.proposalRepo.Create(ctx, replanProposal); err != nil {
-		outErr.ReplanError = err.Error()
-		return outErr
+	if err := s.proposalRepo.CreateInTx(ctx, txDB, replanProposal); err != nil {
+		return nil, err
 	}
 
 	outErr.ReplanProposal = replanProposal
 	outErr.ReplanSolution = sol
 	outErr.Message = fmt.Sprintf("商品 %s 库存不足，已自动生成同约束平替方案：%s", conflictPID, sol.SavingsReason)
-	return outErr
+	return outErr, nil
 }
 
 func (s *proposalService) RejectProposal(
@@ -722,15 +756,76 @@ func (s *proposalService) bestEffortSyncSessionAfterConfirm(proposal *model.Agen
 	}
 	bgCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := s.sessionRepo.UpdateStatus(bgCtx, proposal.SessionID, model.SessionStatusActive); err != nil {
-		logger.Warnf("agent confirm: update session %s status failed: %v", proposal.SessionID, err)
+	proposals, err := s.proposalRepo.ListBySession(bgCtx, proposal.SessionID)
+	if err != nil {
+		logger.Warnf("agent confirm: read session %s proposals failed: %v", proposal.SessionID, err)
+		return
 	}
-	if res != nil && res.Order != nil && proposal.ActionType == model.ActionTypePlaceOrder {
+	status := model.SessionStatusActive
+	newerOrder := false
+	now := time.Now().UTC()
+	for _, p := range proposals {
+		if p.Status == model.ProposalStatusPending && p.ExpiresAt.After(now) {
+			status = model.SessionStatusWaitingApproval
+		}
+		if p.Status == model.ProposalStatusExecuted && p.ActionType == model.ActionTypePlaceOrder &&
+			p.ConfirmedAt != nil && proposal.ConfirmedAt != nil && p.ConfirmedAt.After(*proposal.ConfirmedAt) {
+			newerOrder = true
+		}
+	}
+	session, err := s.sessionRepo.GetByID(bgCtx, proposal.SessionID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return
+	}
+	if err != nil {
+		logger.Warnf("agent confirm: read session %s failed: %v", proposal.SessionID, err)
+		return
+	}
+	if session.Status != status {
+		if err := s.sessionRepo.UpdateStatus(bgCtx, proposal.SessionID, status); err != nil {
+			logger.Warnf("agent confirm: update session %s status failed: %v", proposal.SessionID, err)
+		}
+	}
+	if res != nil && res.Order != nil && proposal.ActionType == model.ActionTypePlaceOrder && !newerOrder &&
+		(session.ActiveOrderID == nil || *session.ActiveOrderID != res.Order.ID) {
 		oid := res.Order.ID
 		if err := s.sessionRepo.UpdateActiveOrder(bgCtx, proposal.SessionID, &oid); err != nil {
 			logger.Warnf("agent confirm: update session %s active_order_id failed: %v", proposal.SessionID, err)
 		}
 	}
+}
+
+func (s *proposalService) saveProposalConflict(ctx context.Context, txDB dbs.Database, p *model.AgentActionProposal, key string, conflict storedProposalConflict, message string) error {
+	result, err := json.Marshal(conflict)
+	if err != nil {
+		return err
+	}
+	p.Status = model.ProposalStatusConflicted
+	p.ErrorMessage = &message
+	p.ConfirmIdempotencyKey = &key
+	p.ResultJSON = result
+	err = s.proposalRepo.UpdateInTx(ctx, txDB, p)
+	if isUniqueConstraintErr(err, "idx_agent_proposals_idempotency_key") {
+		return apperror.WrapMessage(ErrProposalConflict, err, "idempotency_key already used by another proposal")
+	}
+	return err
+}
+
+func replayProposalConflict(p *model.AgentActionProposal, key string) error {
+	if p.Status != model.ProposalStatusConflicted || p.ConfirmIdempotencyKey == nil || *p.ConfirmIdempotencyKey != key {
+		return nil
+	}
+	var conflict storedProposalConflict
+	if err := json.Unmarshal(p.ResultJSON, &conflict); err != nil {
+		return nil
+	}
+	if conflict.Stock != nil {
+		return conflict.Stock
+	}
+	if conflict.QuoteMessage != "" {
+		return apperror.WrapMessage(orderSvc.ErrQuoteChanged, orderSvc.ErrQuoteChanged, conflict.QuoteMessage)
+	}
+	return nil
 }
 
 func (s *proposalService) bestEffortSetSessionActive(sessionID string) {

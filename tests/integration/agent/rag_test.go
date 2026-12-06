@@ -67,19 +67,21 @@ func TestRAG_HybridSearchAndPG16Explain(t *testing.T) {
 	})
 	embedder := &syntheticEmbedder{
 		queryVectors: map[string][]float32{
-			"索尼WH-1000XM5降噪":       headphonesQueryVec,
+			"索尼WH-1000XM5降噪":          headphonesQueryVec,
 			"wireless anc headphones": headphonesQueryVec,
 		},
 		fallback: headphonesQueryVec,
 	}
 
 	retriever := rag.NewRetriever(db, embedder, rag.RetrieverConfig{})
+	assert.Equal(t, 512, rag.EmbeddingDimension)
 	assert.Equal(t, rag.RetrieverConfig{
-		VectorTopK:   20,
-		FTSTopK:      20,
-		FinalTopK:    6,
-		RRFK:         60,
-		HNSWEfSearch: 64,
+		VectorTopK:          20,
+		FTSTopK:             20,
+		FinalTopK:           6,
+		RRFK:                60,
+		HNSWEfSearch:        64,
+		EmbeddingDimensions: 512,
 	}, retriever.Config())
 
 	// 1. Verify ModeVector, ModeFTS, and ModeHybrid all return non-empty hits and SearchMetrics.
@@ -240,7 +242,7 @@ func TestRAG_HybridSearchAndPG16Explain(t *testing.T) {
 		var appliedEf string
 		require.NoError(t, hnswTx.QueryRowContext(ctx, "SELECT set_config('hnsw.ef_search', '64', true)").Scan(&appliedEf))
 
-		hnswRows, err := hnswTx.QueryContext(ctx, `
+		hnswPlan := runExplainTxLines(ctx, t, hnswTx, `
 			EXPLAIN (ANALYZE, BUFFERS)
 			SELECT id, (1.0 - (embedding <=> $1::vector))::double precision AS vector_score
 			FROM knowledge_chunks
@@ -249,19 +251,83 @@ func TestRAG_HybridSearchAndPG16Explain(t *testing.T) {
 			ORDER BY embedding <=> $1::vector ASC
 			LIMIT $2
 		`, vecLit, 20)
-		require.NoError(t, err)
-		var hnswPlan []string
-		for hnswRows.Next() {
-			var line string
-			require.NoError(t, hnswRows.Scan(&line))
-			hnswPlan = append(hnswPlan, line)
-		}
-		require.NoError(t, hnswRows.Err())
-		require.NoError(t, hnswRows.Close())
-		require.NoError(t, hnswTx.Rollback())
-
-		t.Logf("VECTOR HNSW INDEX PLAN (enable_seqscan=off, enable_bitmapscan=off, without competing source btree):\n%s", strings.Join(hnswPlan, "\n"))
+		t.Logf("VECTOR HNSW INDEX PLAN (bare):\n%s", strings.Join(hnswPlan, "\n"))
 		assert.Contains(t, strings.Join(hnswPlan, "\n"), "idx_knowledge_chunks_embedding_hnsw")
+
+		hnswWithCouponFilterPlan := runExplainTxLines(ctx, t, hnswTx, `
+			EXPLAIN (ANALYZE, BUFFERS)
+			SELECT id, (1.0 - (embedding <=> $1::vector))::double precision AS vector_score
+			FROM knowledge_chunks
+			WHERE embedding IS NOT NULL
+			  AND deleted_at IS NULL
+			  AND (source_type <> 'coupon' OR source_id = ANY(ARRAY(
+			      SELECT c.id FROM coupons c
+			      WHERE c.deleted_at IS NULL
+			        AND COALESCE(c.assigned_user_id, '') = ''
+			        AND (c.expires_at IS NULL OR c.expires_at > statement_timestamp())
+			        AND (c.max_usage = 0 OR c.used_count < c.max_usage)
+			  )))
+			ORDER BY embedding <=> $1::vector ASC
+			LIMIT $2
+		`, vecLit, 20)
+		t.Logf("VECTOR HNSW INDEX PLAN (sourceTypes=nil with couponAvailabilityFilter):\n%s", strings.Join(hnswWithCouponFilterPlan, "\n"))
+		assert.Contains(t, strings.Join(hnswWithCouponFilterPlan, "\n"), "idx_knowledge_chunks_embedding_hnsw")
+
+		hnswProductOnlyPlan := runExplainTxLines(ctx, t, hnswTx, `
+			EXPLAIN (ANALYZE, BUFFERS)
+			SELECT id, (1.0 - (embedding <=> $1::vector))::double precision AS vector_score
+			FROM knowledge_chunks
+			WHERE embedding IS NOT NULL
+			  AND deleted_at IS NULL
+			  AND source_type IN ($2)
+			ORDER BY embedding <=> $1::vector ASC
+			LIMIT $3
+		`, vecLit, rag.SourceTypeProduct, 20)
+		t.Logf("VECTOR HNSW INDEX PLAN (sourceTypes=[\"product\"] without couponAvailabilityFilter):\n%s", strings.Join(hnswProductOnlyPlan, "\n"))
+		assert.Contains(t, strings.Join(hnswProductOnlyPlan, "\n"), "idx_knowledge_chunks_embedding_hnsw")
+
+		require.NoError(t, hnswTx.Rollback())
+	})
+
+	t.Run("PublicCouponAvailability", func(t *testing.T) {
+		_, err := sqlDB.ExecContext(ctx, `
+			INSERT INTO coupons (id, code, discount_type, discount_value, expires_at, max_usage, used_count)
+			VALUES ('ragp2-expired', 'RAGP2-EXPIRED', 'fixed', 3, now() - interval '1 day', 0, 0),
+			       ('ragp2-limited', 'RAGP2-LIMITED', 'fixed', 3, now() + interval '1 day', 1, 0),
+			       ('ragp2-unlimited', 'RAGP2-UNLIMITED', 'fixed', 3, NULL, 0, 5)`)
+		require.NoError(t, err)
+		couponVector := unitVec(map[int]float32{rag.EmbeddingDimension - 1: 1})
+		vectorLiteral, err := rag.FormatVectorLiteral(couponVector)
+		require.NoError(t, err)
+		result, err := sqlDB.ExecContext(ctx, `UPDATE knowledge_chunks SET embedding = $1::vector
+			WHERE source_type = 'coupon' AND source_id LIKE 'ragp2-%'`, vectorLiteral)
+		require.NoError(t, err)
+		count, err := result.RowsAffected()
+		require.NoError(t, err)
+		require.EqualValues(t, 3, count, "all three coupons must have searchable projections")
+		couponRetriever := rag.NewRetriever(db, &syntheticEmbedder{fallback: couponVector}, rag.RetrieverConfig{})
+
+		assertCoupons := func(t *testing.T, expected ...string) {
+			t.Helper()
+			for _, mode := range []rag.SearchMode{rag.ModeFTS, rag.ModeVector, rag.ModeHybrid} {
+				hits, _, err := couponRetriever.HybridSearch(ctx, "ragp2", rag.SearchOptions{
+					Mode: mode, SourceTypes: []string{rag.SourceTypeCoupon},
+				})
+				require.NoError(t, err)
+				var coupons []string
+				for _, hit := range hits {
+					if strings.HasPrefix(hit.SourceID, "ragp2-") {
+						coupons = append(coupons, hit.SourceID)
+					}
+				}
+				assert.ElementsMatch(t, expected, coupons, "mode %s", mode)
+			}
+		}
+
+		assertCoupons(t, "ragp2-limited", "ragp2-unlimited")
+		_, err = sqlDB.ExecContext(ctx, "UPDATE coupons SET used_count = 1 WHERE id = 'ragp2-limited'")
+		require.NoError(t, err)
+		assertCoupons(t, "ragp2-unlimited")
 	})
 }
 
@@ -327,7 +393,7 @@ func deterministicEmbeddingForChunk(c chunkRow) []float32 {
 		})
 	}
 
-	// Deterministic pseudo-random unit vector in dimensions 16..1535 for all other chunks.
+	// Deterministic pseudo-random unit vector in dimensions 16..511 for all other chunks.
 	v := make([]float32, rag.EmbeddingDimension)
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(c.ID))
@@ -445,6 +511,67 @@ func runExplainInReadOnlyTx(
 	}
 	require.NoError(t, rows.Err())
 	return lines
+}
+
+func runExplainTxLines(ctx context.Context, t *testing.T, tx *sql.Tx, query string, args ...any) []string {
+	t.Helper()
+	rows, err := tx.QueryContext(ctx, query, args...)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+
+	var lines []string
+	for rows.Next() {
+		var line string
+		require.NoError(t, rows.Scan(&line))
+		lines = append(lines, line)
+	}
+	require.NoError(t, rows.Err())
+	return lines
+}
+
+func TestRAG_SQLAndGoTokenizerParity(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.StartPostgres(ctx, t)
+	require.NoError(t, testutil.ApplyMigrations(db))
+
+	sqlDB, err := db.GetDB().DB()
+	require.NoError(t, err)
+
+	cases := []string{
+		"",
+		"   \t\n  ",
+		"!!! ---",
+		"？！。，。",
+		"好",
+		"索尼",
+		"主动降噪耳机",
+		"WH-1000XM5",
+		"P2024-004",
+		"A-B-C-123",
+		"-leading-and-trailing-",
+		"索尼WH-1000XM5降噪",
+		"第2代AirPods Pro降噪耳机30小时",
+		"USB-C 100W快充头 2C1A",
+		"重复 重复 test TEST wh-1000xm5 WH1000XM5",
+		"Save45_200 满200减45",
+		"2024年新款12.9英寸iPad Pro",
+		"IPX4防汗 24h续航 100%纯棉",
+	}
+
+	for _, input := range cases {
+		var sqlTokens string
+		err := sqlDB.QueryRowContext(ctx, `SELECT rag_catalog_tokens($1)`, input).Scan(&sqlTokens)
+		require.NoError(t, err, "rag_catalog_tokens(%q)", input)
+
+		goTokens := rag.BuildSearchText(input)
+		assert.Equal(t, goTokens, sqlTokens, "tokenizer parity mismatch for input %q", input)
+		assert.Equal(t, strings.Fields(goTokens), strings.Fields(sqlTokens), "token slice mismatch for input %q", input)
+		if sqlTokens == "" {
+			assert.Empty(t, rag.TokenizeQuery(input), "expected empty TokenizeQuery for %q", input)
+		} else {
+			assert.Equal(t, rag.TokenizeQuery(input), strings.Fields(sqlTokens), "token slice mismatch for input %q", input)
+		}
+	}
 }
 
 var _ dbs.Database

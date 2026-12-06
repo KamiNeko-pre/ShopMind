@@ -210,6 +210,9 @@ func (t *ProposePlaceOrderTool) Propose(ctx context.Context, tctx ToolContext, r
 		if avail < item.Quantity {
 			return nil, fmt.Errorf("insufficient stock for product %s (%s): available %d, requested %d", prod.ID, prod.Name, avail, item.Quantity)
 		}
+		if !solver.MatchesCatalogPreferences(*prod, args.MinRating, args.AvoidKeywords) {
+			return nil, fmt.Errorf("product %s does not meet the requested rating or keyword constraints", prod.ID)
+		}
 
 		lineTotal := roundCents(prod.Price * float64(item.Quantity))
 		totalPrice = roundCents(totalPrice + lineTotal)
@@ -243,6 +246,9 @@ func (t *ProposePlaceOrderTool) Propose(ctx context.Context, tctx ToolContext, r
 	}
 
 	budget := args.Budget
+	if budget > 0 && finalPrice > budget {
+		return nil, fmt.Errorf("the quoted total %.2f exceeds the requested budget %.2f", finalPrice, budget)
+	}
 	if budget <= 0 {
 		budget = finalPrice
 		if budget <= 0 {
@@ -487,7 +493,7 @@ func NewProposeIssueCompCouponTool(
 
 func (t *ProposeIssueCompCouponTool) Name() string { return ToolProposeIssueCompCoupon }
 func (t *ProposeIssueCompCouponTool) Description() string {
-	return "Verify an eligible paid/in-progress/done order and submit an issue_compensation_coupon proposal for admin approval (at most one active/executed compensation coupon per order)."
+	return "Verify an eligible paid/in-progress/done order owned by the customer (call get_order_detail first; never call for other users' orders or pending/cancelled orders) and submit a pending_approval issue_compensation_coupon proposal for admin review (does not issue a coupon directly; at most one per order). If an external URL is provided, call fetch_external_price_via_gorelay first to attach evidence; if no external link or specific amount is provided, still submit using the standard pending tier: discount_type=\"fixed\", discount_value=min(20, max(10, round(order.final_price*0.2)), order.final_price), min_order_amount=50, with reason noting pending merchant verification."
 }
 func (t *ProposeIssueCompCouponTool) AllowedRoles() []string { return []string{RoleCustomer} }
 func (t *ProposeIssueCompCouponTool) IsProposal() bool       { return true }
@@ -568,6 +574,9 @@ func (t *ProposeIssueCompCouponTool) Propose(ctx context.Context, tctx ToolConte
 	case orderModel.OrderStatusPaid, orderModel.OrderStatusInProgress, orderModel.OrderStatusDone:
 	default:
 		return nil, fmt.Errorf("compensation coupon requires order status paid, in-progress, or done; order %s status is %s", order.ID, order.Status)
+	}
+	if discountType == orderModel.DiscountTypeFixed && order.FinalPrice > 0 && args.DiscountValue > order.FinalPrice {
+		return nil, fmt.Errorf("fixed compensation coupon discount_value %.2f cannot exceed order final_price %.2f", args.DiscountValue, order.FinalPrice)
 	}
 
 	expectedUpdatedAt := order.UpdatedAt.UTC()

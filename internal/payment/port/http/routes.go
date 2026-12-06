@@ -35,7 +35,7 @@ func Routes(r *gin.RouterGroup, db dbs.Database, validator validation.Validation
 
 	paymentRepo := repository.NewPaymentRepository(db)
 
-	// Build a minimal OrderService for MarkOrderPaid / UpdateOrderStatus on webhook events.
+	// Use the order service to apply webhook effects under an order row lock.
 	orderSvc := orderService.NewOrderService(
 		validator, db,
 		orderRepository.NewOrderRepository(db),
@@ -62,6 +62,7 @@ func Routes(r *gin.RouterGroup, db dbs.Database, validator validation.Validation
 
 	// /orders/:id/payment-intent — authenticated, used by the customer to start checkout.
 	r.POST("/orders/:id/payment-intent", middleware.JWTAuth(), handler.CreatePaymentIntent)
+	r.PUT("/admin/orders/:id/refunds/:refund_id/resolution", middleware.JWTAuth(), middleware.AdminOnly(), resolveFailedRefund(repository.NewRefundRepository(db)))
 
 	// /webhooks/stripe — public, signature-verified.
 	r.POST("/webhooks/stripe", handler.StripeWebhook)

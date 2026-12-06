@@ -17,6 +17,8 @@ const (
 	PaymentStatusFailed         PaymentStatus = "failed"
 	PaymentStatusCanceled       PaymentStatus = "canceled"
 	PaymentStatusRefundPending  PaymentStatus = "refund_pending"
+	PaymentStatusRefunded       PaymentStatus = "refunded"
+	PaymentStatusRefundFailed   PaymentStatus = "refund_failed"
 )
 
 // Payment is the local record of a charge attempt against an external provider. Each Order
@@ -46,7 +48,7 @@ func (p *Payment) BeforeCreate(tx *gorm.DB) error {
 }
 
 // ProviderEvent is the dedup table for provider webhook deliveries. Inserting a row with the
-// same (provider, event_id) is rejected by the unique index, giving exactly-once processing.
+// same (provider, event_id) is deduplicated in the transaction applying the event.
 type ProviderEvent struct {
 	CreatedAt time.Time `json:"created_at"`
 	Provider  string    `json:"provider" gorm:"primaryKey;size:32"`
@@ -61,20 +63,23 @@ const (
 	RefundStatusFailed    RefundStatus = "failed"
 )
 
-// PaymentRefund records an atomic refund ledger entry linked to an approval proposal.
+// PaymentRefund records a refund for a locally cancelled order. Approval refunds carry a proposal ID.
 type PaymentRefund struct {
-	ID               string       `json:"id" gorm:"primary_key"`
-	CreatedAt        time.Time    `json:"created_at"`
-	UpdatedAt        time.Time    `json:"updated_at"`
-	OrderID          string       `json:"order_id" gorm:"index;not null"`
-	PaymentID        string       `json:"payment_id" gorm:"not null"`
-	ProposalID       string       `json:"proposal_id" gorm:"uniqueIndex;not null"`
-	Amount           int64        `json:"amount" gorm:"not null"`
-	Currency         string       `json:"currency" gorm:"not null"`
-	Status           RefundStatus `json:"status" gorm:"not null"`
-	ProviderRefundID *string      `json:"provider_refund_id,omitempty"`
-	Reason           *string      `json:"reason,omitempty"`
-	IdempotencyKey   string       `json:"idempotency_key" gorm:"uniqueIndex;not null"`
+	ID                  string       `json:"id" gorm:"primary_key"`
+	CreatedAt           time.Time    `json:"created_at"`
+	UpdatedAt           time.Time    `json:"updated_at"`
+	OrderID             string       `json:"order_id" gorm:"index;not null"`
+	PaymentID           string       `json:"payment_id" gorm:"not null"`
+	ProposalID          string       `json:"proposal_id,omitempty" gorm:"uniqueIndex"`
+	Amount              int64        `json:"amount" gorm:"not null"`
+	Currency            string       `json:"currency" gorm:"not null"`
+	Status              RefundStatus `json:"status" gorm:"not null"`
+	ProviderRefundID    *string      `json:"provider_refund_id,omitempty"`
+	Reason              *string      `json:"reason,omitempty"`
+	IdempotencyKey      string       `json:"idempotency_key" gorm:"uniqueIndex;not null"`
+	ResolvedAt          *time.Time   `json:"-"`
+	ResolvedBy          *string      `json:"-"`
+	ResolutionReference *string      `json:"-"`
 }
 
 func (PaymentRefund) TableName() string {

@@ -1,12 +1,12 @@
 {
   "experiment_id": "E1_baseline_vs_fixed",
-  "generated_at_utc": "2026-11-27T14:25:43Z",
+  "generated_at_utc": "2026-12-06T10:58:07Z",
   "methodology": {
     "blackbox_http_without_source_edits": true,
     "rate_limit_requests_env": 0,
     "schema_migration_tool": "migrate/migrate:v4.18.1",
     "fake_stripe_base": "http://127.0.0.1:19191",
-    "fake_stripe_total_calls": 270,
+    "fake_stripe_total_calls": 324,
     "scenario1_webhook_delay_ms": 0,
     "scenario1_rounds": 100,
     "scenario2_concurrency": 100,
@@ -18,29 +18,29 @@
     "label": "baseline_e0e20a5",
     "git_commit": "e0e20a5",
     "base_url": "http://127.0.0.1:18888",
-    "duration_ms": 14360,
+    "duration_ms": 13808,
     "rate_limit_429_count": 0,
     "scenario1_delayed_webhook_overwrite": {
       "rounds": 100,
       "webhook_delay_ms": 0,
       "overwritten_cancelled_orders": 0,
-      "paid_committed_ok": 0,
-      "cancelled_released_ok": 1,
+      "paid_committed_ok": 1,
+      "cancelled_released_ok": 0,
       "other_anomalies": 99,
       "cancel_http_status_counts": {
+        "500": 100
+      },
+      "webhook_http_status_counts": {
         "200": 1,
         "500": 99
       },
-      "webhook_http_status_counts": {
-        "500": 100
-      },
-      "duration_ms": 3856,
+      "duration_ms": 3735,
       "sample_anomalies": [
-        "other round=0 order=2ae7c7cf-f617-4c4d-8415-712cd88301e2 status=pending_payment res=active stock=10 reserved=2",
-        "other round=2 order=e76c9013-842f-419c-914f-ff648d81d989 status=pending_payment res=active stock=10 reserved=2",
-        "other round=3 order=6ba6b3e0-2483-40a4-a98e-58e60c84c5a2 status=pending_payment res=active stock=10 reserved=2",
-        "other round=4 order=95edbf22-76f6-4db7-b059-bc58b0954ddf status=pending_payment res=active stock=10 reserved=2",
-        "other round=5 order=dcd9192d-b794-4ea6-bcbc-d5ef046be646 status=pending_payment res=active stock=10 reserved=2"
+        "other round=1 order=67d56c30-fb23-4eb8-a113-ac5b63f9cd18 status=pending_payment res=active stock=10 reserved=2",
+        "other round=2 order=ac2d4645-2dca-462b-86ed-b631a34770f9 status=pending_payment res=active stock=10 reserved=2",
+        "other round=3 order=61be510b-41a8-498e-b17d-df2e53fac9d9 status=pending_payment res=active stock=10 reserved=2",
+        "other round=4 order=948754e2-0054-43ff-8183-802645a2a06f status=pending_payment res=active stock=10 reserved=2",
+        "other round=5 order=b87eff65-7364-4c14-af15-17951fca9aad status=pending_payment res=active stock=10 reserved=2"
       ]
     },
     "scenario2_coupon_concurrency": {
@@ -48,8 +48,8 @@
       "coupon_max_usage": 1,
       "http_2xx_count": 0,
       "http_status_counts": {
-        "404": 11,
-        "500": 89
+        "404": 32,
+        "500": 68
       },
       "orders_with_coupon_in_db": 0,
       "overuse_orders": 0,
@@ -57,7 +57,7 @@
       "product_stock_quantity_db": 1000,
       "product_reserved_quantity_db": 0,
       "active_reservations_sum_db": 0,
-      "duration_ms": 7560
+      "duration_ms": 7402
     },
     "scenario3_idor": {
       "total_attempts": 100,
@@ -77,7 +77,7 @@
       "total_allowed_2xx": 100,
       "total_not_401_or_403": 100,
       "payments_rows_created_by_idor_in_db": 50,
-      "duration_ms": 1753
+      "duration_ms": 1646
     },
     "scenario4_payment_canceled_release": {
       "rounds": 10,
@@ -88,14 +88,14 @@
       "properly_released_rounds": 0,
       "leaked_rounds": 10,
       "total_leaked_reserved_qty": 30,
-      "duration_ms": 1020
+      "duration_ms": 858
     }
   },
   "fixed_stage1_phase0": {
     "label": "fixed_stage1_phase0",
-    "git_commit": "35f2870+phase0-uncommitted",
+    "git_commit": "24ff401+phase0-uncommitted",
     "base_url": "http://127.0.0.1:18889",
-    "duration_ms": 14894,
+    "duration_ms": 15662,
     "rate_limit_429_count": 0,
     "scenario1_delayed_webhook_overwrite": {
       "rounds": 100,
@@ -108,9 +108,9 @@
         "200": 100
       },
       "webhook_http_status_counts": {
-        "422": 100
+        "200": 100
       },
-      "duration_ms": 5271
+      "duration_ms": 5986
     },
     "scenario2_coupon_concurrency": {
       "concurrency": 100,
@@ -126,7 +126,7 @@
       "product_stock_quantity_db": 1000,
       "product_reserved_quantity_db": 1,
       "active_reservations_sum_db": 1,
-      "duration_ms": 7552
+      "duration_ms": 7437
     },
     "scenario3_idor": {
       "total_attempts": 100,
@@ -146,7 +146,7 @@
       "total_allowed_2xx": 0,
       "total_not_401_or_403": 0,
       "payments_rows_created_by_idor_in_db": 0,
-      "duration_ms": 1307
+      "duration_ms": 1417
     },
     "scenario4_payment_canceled_release": {
       "rounds": 10,
@@ -157,7 +157,7 @@
       "properly_released_rounds": 10,
       "leaked_rounds": 0,
       "total_leaked_reserved_qty": 0,
-      "duration_ms": 601
+      "duration_ms": 626
     }
   },
   "comparison_summary": {

@@ -47,7 +47,7 @@ func (p *ProductHandler) GetProductByID(c *gin.Context) {
 	}
 
 	productId := c.Param("id")
-	product, err := p.service.GetProductByID(c, productId)
+	product, err := p.service.GetProductByID(c.Request.Context(), productId)
 	if err != nil {
 		logger.Error("Failed to get product detail: ", err)
 		apperror.Wrap(apperror.ErrNotFound, err).HTTPError(c)
@@ -85,7 +85,7 @@ func (p *ProductHandler) ListProducts(c *gin.Context) {
 		return
 	}
 
-	products, pagination, err := p.service.ListProducts(c, &req)
+	products, pagination, err := p.service.ListProducts(c.Request.Context(), &req)
 	if err != nil {
 		logger.Error("Failed to get list products: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -117,7 +117,7 @@ func (p *ProductHandler) CreateProduct(c *gin.Context) {
 		return
 	}
 
-	product, err := p.service.Create(c, &req)
+	product, err := p.service.Create(c.Request.Context(), &req)
 	if err != nil {
 		logger.Error("Failed to create product", err.Error())
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -151,7 +151,7 @@ func (p *ProductHandler) UpdateProduct(c *gin.Context) {
 		return
 	}
 
-	product, err := p.service.Update(c, productId, &req)
+	product, err := p.service.Update(c.Request.Context(), productId, &req)
 	if err != nil {
 		logger.Error("Failed to update product", err.Error())
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -186,7 +186,7 @@ func (p *ProductHandler) AddStock(c *gin.Context) {
 	}
 
 	adminID := c.GetString("userId")
-	product, err := p.service.AddStock(c, productId, req.Quantity, adminID)
+	product, err := p.service.AddStock(c.Request.Context(), productId, req.Quantity, adminID)
 	if err != nil {
 		logger.Error("Failed to add stock: ", err.Error())
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")

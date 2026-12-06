@@ -191,9 +191,10 @@ func TestRunNilDBReturnsError(t *testing.T) {
 }
 
 func TestFetchEmbeddingsBatch(t *testing.T) {
+	assert.Equal(t, 512, ExpectedEmbeddingDims)
 	validVec := make([]float32, ExpectedEmbeddingDims)
 	validVec[0] = 0.25
-	validVec[1535] = -0.5
+	validVec[ExpectedEmbeddingDims-1] = -0.5
 
 	t.Run("Success", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -207,7 +208,7 @@ func TestFetchEmbeddingsBatch(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		vecs, err := fetchEmbeddingsBatch(context.Background(), srv.Client(), srv.URL+"/embeddings", "test-key", DefaultEmbeddingModel, []string{"hello"})
+		vecs, err := fetchEmbeddingsBatch(context.Background(), srv.Client(), srv.URL+"/embeddings", "test-key", DefaultEmbeddingModel, ExpectedEmbeddingDims, []string{"hello"})
 		require.NoError(t, err)
 		require.Len(t, vecs, 1)
 		assert.Equal(t, ExpectedEmbeddingDims, len(vecs[0]))
@@ -227,7 +228,7 @@ func TestFetchEmbeddingsBatch(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, err := fetchEmbeddingsBatch(context.Background(), srv.Client(), srv.URL+"/embeddings", "test-key", DefaultEmbeddingModel, []string{"hello"})
+		_, err := fetchEmbeddingsBatch(context.Background(), srv.Client(), srv.URL+"/embeddings", "test-key", DefaultEmbeddingModel, ExpectedEmbeddingDims, []string{"hello"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "dims")
 	})
@@ -238,8 +239,28 @@ func TestFetchEmbeddingsBatch(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, err := fetchEmbeddingsBatch(context.Background(), srv.Client(), srv.URL+"/embeddings", "test-key", DefaultEmbeddingModel, []string{"hello"})
+		_, err := fetchEmbeddingsBatch(context.Background(), srv.Client(), srv.URL+"/embeddings", "test-key", DefaultEmbeddingModel, ExpectedEmbeddingDims, []string{"hello"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "502")
+	})
+
+	t.Run("CustomEmbeddingDimensionsOverride", func(t *testing.T) {
+		const customDim = 1536
+		customVec := make([]float32, customDim)
+		customVec[0] = 0.5
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"index": 0, "embedding": customVec},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		vecs, err := fetchEmbeddingsBatch(context.Background(), srv.Client(), srv.URL+"/embeddings", "test-key", DefaultEmbeddingModel, customDim, []string{"hello"})
+		require.NoError(t, err)
+		require.Len(t, vecs, 1)
+		assert.Len(t, vecs[0], customDim)
 	})
 }

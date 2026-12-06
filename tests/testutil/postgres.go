@@ -48,9 +48,9 @@ func StartPostgres(ctx context.Context, t *testing.T) dbs.Database {
 	return db
 }
 
-// StartPostgresM is the TestMain-friendly variant. The returned cleanup must be invoked
-// before os.Exit.
-func StartPostgresM(ctx context.Context) (dbs.Database, func(), error) {
+// StartPostgresDSN boots a throwaway pgvector/pgvector:pg16 container, ensures the vector
+// extension is installed, waits for connections, and returns its DSN plus a cleanup func.
+func StartPostgresDSN(ctx context.Context) (string, func(), error) {
 	container, err := tcpostgres.Run(ctx,
 		"pgvector/pgvector:pg16",
 		tcpostgres.WithDatabase("goshop_test"),
@@ -60,7 +60,7 @@ func StartPostgresM(ctx context.Context) (dbs.Database, func(), error) {
 		tcpostgres.WithSQLDriver("pgx"),
 	)
 	if err != nil {
-		return nil, nil, err
+		return "", nil, err
 	}
 	cleanup := func() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -70,6 +70,32 @@ func StartPostgresM(ctx context.Context) (dbs.Database, func(), error) {
 	dsn, err := container.ConnectionString(ctx, "sslmode=disable")
 	if err != nil {
 		cleanup()
+		return "", nil, err
+	}
+	probeDB, err := connectPostgres(dsn)
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	sqlDB, err := probeDB.GetDB().DB()
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	if _, err := sqlDB.ExecContext(ctx, "CREATE EXTENSION IF NOT EXISTS vector"); err != nil {
+		_ = sqlDB.Close()
+		cleanup()
+		return "", nil, err
+	}
+	_ = sqlDB.Close()
+	return dsn, cleanup, nil
+}
+
+// StartPostgresM is the TestMain-friendly variant. The returned cleanup must be invoked
+// before os.Exit.
+func StartPostgresM(ctx context.Context) (dbs.Database, func(), error) {
+	dsn, cleanup, err := StartPostgresDSN(ctx)
+	if err != nil {
 		return nil, nil, err
 	}
 	db, err := connectPostgres(dsn)

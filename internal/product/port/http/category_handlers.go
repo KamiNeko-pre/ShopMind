@@ -21,7 +21,7 @@ func NewCategoryHandler(svc service.CategoryService) *CategoryHandler {
 }
 
 func (h *CategoryHandler) ListCategories(c *gin.Context) {
-	categories, err := h.service.ListCategories(c)
+	categories, err := h.service.ListCategories(c.Request.Context())
 	if err != nil {
 		logger.Error("Failed to list categories: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -36,7 +36,7 @@ func (h *CategoryHandler) GetCategoryByID(c *gin.Context) {
 		apperror.WrapMessage(apperror.ErrBadRequest, nil, "Missing category ID").HTTPError(c)
 		return
 	}
-	category, err := h.service.GetCategoryByID(c, id)
+	category, err := h.service.GetCategoryByID(c.Request.Context(), id)
 	if err != nil {
 		apperror.Wrap(apperror.ErrNotFound, err).HTTPError(c)
 		return
@@ -50,7 +50,7 @@ func (h *CategoryHandler) CreateCategory(c *gin.Context) {
 		apperror.Wrap(apperror.ErrBadRequest, err).HTTPError(c)
 		return
 	}
-	category, err := h.service.Create(c, &req)
+	category, err := h.service.Create(c.Request.Context(), &req)
 	if err != nil {
 		logger.Error("Failed to create category: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -66,7 +66,7 @@ func (h *CategoryHandler) UpdateCategory(c *gin.Context) {
 		apperror.Wrap(apperror.ErrBadRequest, err).HTTPError(c)
 		return
 	}
-	category, err := h.service.Update(c, id, &req)
+	category, err := h.service.Update(c.Request.Context(), id, &req)
 	if err != nil {
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
 		return
@@ -76,7 +76,7 @@ func (h *CategoryHandler) UpdateCategory(c *gin.Context) {
 
 func (h *CategoryHandler) DeleteCategory(c *gin.Context) {
 	id := c.Param("id")
-	if err := h.service.Delete(c, id); err != nil {
+	if err := h.service.Delete(c.Request.Context(), id); err != nil {
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
 		return
 	}

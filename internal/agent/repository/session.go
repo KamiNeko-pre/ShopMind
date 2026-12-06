@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"gorm.io/gorm/clause"
+
 	"goshop/internal/agent/model"
 	"goshop/pkg/dbs"
 )
@@ -15,6 +17,7 @@ type SessionRepository interface {
 	UpdateStatus(ctx context.Context, id, status string) error
 	UpdateActiveOrder(ctx context.Context, id string, activeOrderID *string) error
 	AppendMessage(ctx context.Context, msg *model.AgentMessage) error
+	AppendMessages(ctx context.Context, sessionID string, messages []*model.AgentMessage) error
 	ListMessages(ctx context.Context, sessionID string) ([]*model.AgentMessage, error)
 }
 
@@ -63,21 +66,36 @@ func (r *sessionRepo) AppendMessage(ctx context.Context, msg *model.AgentMessage
 	if msg.Seq > 0 {
 		return r.db.GetDB().WithContext(ctx).Create(msg).Error
 	}
+	return r.AppendMessages(ctx, msg.SessionID, []*model.AgentMessage{msg})
+}
 
+func (r *sessionRepo) AppendMessages(ctx context.Context, sessionID string, messages []*model.AgentMessage) error {
+	if len(messages) == 0 {
+		return nil
+	}
 	return r.db.RunInTx(ctx, func(txDB dbs.Database) error {
+		db := txDB.GetDB().WithContext(ctx)
+		var session model.AgentSession
+		if err := db.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", sessionID).First(&session).Error; err != nil {
+			return err
+		}
 		var nextSeq int
-		if err := txDB.GetDB().WithContext(ctx).
+		if err := db.
 			Model(&model.AgentMessage{}).
 			Select("COALESCE(MAX(seq), 0) + 1").
-			Where("session_id = ?", msg.SessionID).
+			Where("session_id = ?", sessionID).
 			Scan(&nextSeq).Error; err != nil {
 			return err
 		}
 		if nextSeq <= 0 {
 			nextSeq = 1
 		}
-		msg.Seq = nextSeq
-		return txDB.GetDB().WithContext(ctx).Create(msg).Error
+		for i, msg := range messages {
+			msg.SessionID = sessionID
+			msg.Seq = nextSeq + i
+		}
+		return db.Create(&messages).Error
 	})
 }
 

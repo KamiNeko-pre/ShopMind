@@ -1,0 +1,150 @@
+{
+  "experiment": "E7_Streaming_Concurrency_Leak_Failover",
+  "generated_at": "2026-12-06T10:10:18Z",
+  "concurrency": 32,
+  "llm_mode": "mock_llm_10ms",
+  "honesty_notice": "B-mode measures full Go runtime overhead (JWT + PG16 session/trace + Tool + SSE) against a fixed 10ms mock SSE upstream (llm_mode=mock_llm_10ms). A-mode live TTFT runs only when real LLM credentials are configured.",
+  "sse_disconnect_check": {
+    "concurrency": 32,
+    "body_close_count": 32,
+    "upstream_disconnects": 32,
+    "goroutines_before": 1,
+    "goroutines_after": 1,
+    "goroutine_delta": 0,
+    "zero_body_leak_and_full_disconnect": true
+  },
+  "failover_fault_injection": {
+    "total_requests": 100,
+    "injected_fault_rate_pct": 30,
+    "injected_429_count": 15,
+    "injected_502_count": 15,
+    "single_provider_success": 70,
+    "single_provider_availability_pct": 70,
+    "single_provider_latency_ms": {
+      "count": 100,
+      "min_ms": 0,
+      "mean_ms": 0.21,
+      "p50_ms": 0,
+      "p95_ms": 1.4,
+      "p99_ms": 1.57,
+      "max_ms": 1.58
+    },
+    "failover_success": 100,
+    "failover_triggered_count": 30,
+    "failover_availability_pct": 100,
+    "failover_all_requests_latency_ms": {
+      "count": 100,
+      "min_ms": 0,
+      "mean_ms": 5.24,
+      "p50_ms": 0.54,
+      "p95_ms": 17.25,
+      "p99_ms": 17.63,
+      "max_ms": 18.23
+    },
+    "failover_trigger_t_fail_ms": {
+      "count": 30,
+      "min_ms": 16.2,
+      "mean_ms": 16.87,
+      "p50_ms": 16.82,
+      "p95_ms": 17.58,
+      "p99_ms": 18.05,
+      "max_ms": 18.23
+    }
+  },
+  "full_stack_load_mock_10ms": {
+    "executed": true,
+    "llm_mode": "mock_llm_10ms",
+    "concurrency": 32,
+    "total_sessions": 32,
+    "succeeded": 32,
+    "failed": 0,
+    "mock_upstream_delay_ms": 10,
+    "total_sse_events": 160,
+    "tool_calls_executed": 32,
+    "end_to_end_latency_ms": {
+      "count": 32,
+      "min_ms": 156.17,
+      "mean_ms": 184.85,
+      "p50_ms": 186.25,
+      "p95_ms": 200.87,
+      "p99_ms": 201.97,
+      "max_ms": 202.47
+    },
+    "upstream_llm_latency_ms": {
+      "count": 32,
+      "min_ms": 23,
+      "mean_ms": 24.22,
+      "p50_ms": 24,
+      "p95_ms": 26,
+      "p99_ms": 26.69,
+      "max_ms": 27
+    },
+    "runtime_overhead_ms": {
+      "count": 32,
+      "min_ms": 131.17,
+      "mean_ms": 160.63,
+      "p50_ms": 162.25,
+      "p95_ms": 176.77,
+      "p99_ms": 178.97,
+      "max_ms": 179.47
+    },
+    "ttft_ms": {
+      "count": 32,
+      "min_ms": 30.92,
+      "mean_ms": 48.37,
+      "p50_ms": 42.87,
+      "p95_ms": 84.23,
+      "p99_ms": 90.99,
+      "max_ms": 93.95
+    },
+    "wall_time_ms": 204
+  },
+  "full_stack_load_live": {
+    "executed": false,
+    "reason": "no_live_llm_key_or_mock_mode",
+    "llm_mode": "live",
+    "concurrency": 32,
+    "total_sessions": 0,
+    "succeeded": 0,
+    "failed": 0,
+    "total_sse_events": 0,
+    "tool_calls_executed": 0,
+    "end_to_end_latency_ms": {
+      "count": 0,
+      "min_ms": 0,
+      "mean_ms": 0,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "p99_ms": 0,
+      "max_ms": 0
+    },
+    "upstream_llm_latency_ms": {
+      "count": 0,
+      "min_ms": 0,
+      "mean_ms": 0,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "p99_ms": 0,
+      "max_ms": 0
+    },
+    "runtime_overhead_ms": {
+      "count": 0,
+      "min_ms": 0,
+      "mean_ms": 0,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "p99_ms": 0,
+      "max_ms": 0
+    },
+    "ttft_ms": {
+      "count": 0,
+      "min_ms": 0,
+      "mean_ms": 0,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "p99_ms": 0,
+      "max_ms": 0
+    },
+    "wall_time_ms": 0
+  }
+}

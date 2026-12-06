@@ -18,7 +18,6 @@ import (
 	"github.com/quangdangfit/gocommon/validation"
 	"github.com/stretchr/testify/require"
 
-	notificationPkg "goshop/pkg/notification"
 	orderModel "goshop/internal/order/model"
 	orderRepo "goshop/internal/order/repository"
 	orderSvc "goshop/internal/order/service"
@@ -26,15 +25,17 @@ import (
 	paymentRepo "goshop/internal/payment/repository"
 	paymentSvc "goshop/internal/payment/service"
 	productModel "goshop/internal/product/model"
-	"goshop/tests/testutil"
 	userModel "goshop/internal/user/model"
+	"goshop/pkg/dbs"
+	notificationPkg "goshop/pkg/notification"
 	"goshop/pkg/payment"
 	"goshop/pkg/payment/stripe"
+	"goshop/tests/testutil"
 )
 
 // TestStripeWebhook_PaidFlow exercises: place order (pending_payment + reservation) →
 // create intent (against an httptest server impersonating Stripe) → simulate
-// payment_intent.succeeded webhook → assert order=paid, stock committed, payment=succeeded.
+// payment_intent.succeeded webhook → commit stock → refund and reconcile provider status.
 //
 // Runs against a real Postgres (testcontainers) and a fake Stripe (httptest.Server) so the
 // HMAC signing path and DB transactions are both real.
@@ -49,14 +50,30 @@ func TestStripeWebhook_PaidFlow(t *testing.T) {
 	product := &productModel.Product{Name: "p1", Code: "P-1", Price: 10, StockQuantity: 5, Active: true}
 	require.NoError(t, db.Create(ctx, product))
 
-	// Fake Stripe API: the only call is POST /v1/payment_intents during CreateIntentForOrder.
 	stripeAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/v1/payment_intents", r.URL.Path)
-		_ = r.Body.Close()
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": "pi_test_1", "client_secret": "pi_test_1_secret",
-			"status": "requires_payment_method", "amount": 2000, "currency": "usd",
-		})
+		defer func() { _ = r.Body.Close() }()
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/payment_intents":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "pi_test_1", "client_secret": "pi_test_1_secret",
+				"status": "requires_payment_method", "amount": 2000, "currency": "usd",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/refunds":
+			if err := r.ParseForm(); err != nil || r.Form.Get("payment_intent") != "pi_test_1" || r.Form.Get("amount") != "2000" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			localID := r.Form.Get("metadata[goshop_refund_id]")
+			if localID == "" || r.Header.Get("Idempotency-Key") != "goshop_refund_"+localID {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(payment.Refund{ID: "re_test_1", PaymentIntentID: "pi_test_1", Status: "pending", Amount: 2000, Currency: "usd"})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/refunds/re_test_1":
+			_ = json.NewEncoder(w).Encode(payment.Refund{ID: "re_test_1", PaymentIntentID: "pi_test_1", Status: "succeeded", Amount: 2000, Currency: "usd"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer stripeAPI.Close()
 
@@ -97,11 +114,14 @@ func TestStripeWebhook_PaidFlow(t *testing.T) {
 
 	// Build a signed webhook for payment_intent.succeeded.
 	body := []byte(fmt.Sprintf(`{"id":"evt_1","type":"payment_intent.succeeded","data":{"object":{"id":"pi_test_1","metadata":{"order_id":"%s"}}}}`, order.ID))
-	ts := time.Now().Unix()
-	mac := hmac.New(sha256.New, []byte("whsec_test"))
-	_, _ = fmt.Fprintf(mac, "%d.", ts)
-	_, _ = mac.Write(body)
-	header := fmt.Sprintf("t=%d,v1=%s", ts, hex.EncodeToString(mac.Sum(nil)))
+	sign := func(payload []byte) string {
+		ts := time.Now().Unix()
+		mac := hmac.New(sha256.New, []byte("whsec_test"))
+		_, _ = fmt.Fprintf(mac, "%d.", ts)
+		_, _ = mac.Write(payload)
+		return fmt.Sprintf("t=%d,v1=%s", ts, hex.EncodeToString(mac.Sum(nil)))
+	}
+	header := sign(body)
 
 	require.NoError(t, pSvc.HandleWebhook(ctx, body, header))
 
@@ -122,7 +142,45 @@ func TestStripeWebhook_PaidFlow(t *testing.T) {
 	require.NoError(t, db.GetDB().First(&pay, "order_id = ?", order.ID).Error)
 	require.Equal(t, paymentModel.PaymentStatusSucceeded, pay.Status)
 
+	require.NoError(t, db.RunInTx(ctx, func(txDB dbs.Database) error {
+		if _, err := orderService.ExecutePaidCancelInTx(ctx, txDB, order.ID, nil); err != nil {
+			return err
+		}
+		_, err := paymentRepo.NewPaymentRepository(txDB).MarkRefundPendingInTx(ctx, order.ID, "approval-1", "approval-key-1", "test refund")
+		return err
+	}))
+	refundRepo := paymentRepo.NewRefundRepository(db)
+	require.NoError(t, paymentSvc.ProcessPendingRefunds(ctx, refundRepo, provider))
+	var refund paymentModel.PaymentRefund
+	require.NoError(t, db.GetDB().First(&refund, "order_id = ?", order.ID).Error)
+	require.Equal(t, paymentModel.RefundStatusPending, refund.Status)
+	require.NotNil(t, refund.ProviderRefundID)
+	require.Equal(t, "re_test_1", *refund.ProviderRefundID)
+
+	require.NoError(t, paymentSvc.ProcessPendingRefunds(ctx, refundRepo, provider))
+	require.NoError(t, db.GetDB().First(&refund, "id = ?", refund.ID).Error)
+	require.Equal(t, paymentModel.RefundStatusSucceeded, refund.Status)
+	require.NoError(t, db.GetDB().First(&pay, "id = ?", pay.ID).Error)
+	require.Equal(t, paymentModel.PaymentStatusRefunded, pay.Status)
+	require.NoError(t, db.GetDB().First(&fresh, "id = ?", order.ID).Error)
+	require.Equal(t, orderModel.OrderStatusCancelled, fresh.Status)
+	require.NoError(t, db.GetDB().First(&freshProd, "id = ?", product.ID).Error)
+	require.Equal(t, 5, freshProd.StockQuantity)
+	require.Zero(t, freshProd.ReservedQuantity)
+
+	failed := []byte(fmt.Sprintf(`{"id":"evt_refund_failed","type":"refund.failed","data":{"object":{"id":"re_test_1","payment_intent":"pi_test_1","amount":2000,"currency":"usd","status":"failed","metadata":{"goshop_refund_id":"%s"}}}}`, refund.ID))
+	require.NoError(t, pSvc.HandleWebhook(ctx, failed, sign(failed)))
+	require.NoError(t, pSvc.HandleWebhook(ctx, failed, sign(failed)))
+	olderSuccess := []byte(fmt.Sprintf(`{"id":"evt_refund_created","type":"refund.created","data":{"object":{"id":"re_test_1","payment_intent":"pi_test_1","amount":2000,"currency":"usd","status":"succeeded","metadata":{"goshop_refund_id":"%s"}}}}`, refund.ID))
+	require.NoError(t, pSvc.HandleWebhook(ctx, olderSuccess, sign(olderSuccess)))
+	require.NoError(t, db.GetDB().First(&refund, "id = ?", refund.ID).Error)
+	require.Equal(t, paymentModel.RefundStatusFailed, refund.Status)
+	require.NoError(t, db.GetDB().First(&pay, "id = ?", pay.ID).Error)
+	require.Equal(t, paymentModel.PaymentStatusRefundFailed, pay.Status)
+	require.NoError(t, db.GetDB().First(&freshProd, "id = ?", product.ID).Error)
+	require.Equal(t, 5, freshProd.StockQuantity)
+	require.Zero(t, freshProd.ReservedQuantity)
+
 	// drain a body to silence unused-io warning
 	_, _ = io.Discard.Write(nil)
-	_ = payment.ErrInvalidSignature
 }

@@ -15,10 +15,14 @@ const (
 	DefaultFinalTopK = 6
 	// DefaultRRFK aligns with Cormack et al. (2009) RRF smoothing constant (RAGRRFK).
 	DefaultRRFK = 60
+	// DefaultRRFVectorWeight and DefaultRRFFTSWeight apply semantic-first weighting
+	// when a query contains no alphanumeric code tokens.
+	DefaultRRFVectorWeight = 1.0
+	DefaultRRFFTSWeight    = 0.35
 	// DefaultHNSWEfSearch aligns with blueprint Table 2.5 (RAGHNSWEfSearch >= 2*VectorTopK).
 	DefaultHNSWEfSearch = 64
-	// EmbeddingDimension matches knowledge_chunks.embedding vector(1536).
-	EmbeddingDimension = 1536
+	// EmbeddingDimension matches knowledge_chunks.embedding vector(512) (bge-small-zh-v1.5-f16).
+	EmbeddingDimension = 512
 )
 
 const (
@@ -52,11 +56,12 @@ type Embedder interface {
 // RetrieverConfig holds tunable hybrid retrieval parameters. Any field <= 0
 // falls back to blueprint Table 2.5 defaults via WithDefaults.
 type RetrieverConfig struct {
-	VectorTopK   int
-	FTSTopK      int
-	FinalTopK    int
-	RRFK         int
-	HNSWEfSearch int
+	VectorTopK          int
+	FTSTopK             int
+	FinalTopK           int
+	RRFK                int
+	HNSWEfSearch        int
+	EmbeddingDimensions int
 }
 
 // WithDefaults returns a copy of the config where any non-positive field is
@@ -76,6 +81,9 @@ func (c RetrieverConfig) WithDefaults() RetrieverConfig {
 	}
 	if c.HNSWEfSearch <= 0 {
 		c.HNSWEfSearch = DefaultHNSWEfSearch
+	}
+	if c.EmbeddingDimensions <= 0 {
+		c.EmbeddingDimensions = EmbeddingDimension
 	}
 	return c
 }

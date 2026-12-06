@@ -26,7 +26,7 @@ func (h *ReviewHandler) ListReviews(c *gin.Context) {
 	page, _ := strconv.ParseInt(c.Query("page"), 10, 64)
 	limit, _ := strconv.ParseInt(c.Query("limit"), 10, 64)
 
-	reviews, pagination, err := h.service.ListReviews(c, productID, page, limit)
+	reviews, pagination, err := h.service.ListReviews(c.Request.Context(), productID, page, limit)
 	if err != nil {
 		logger.Error("Failed to list reviews: ", err)
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
@@ -50,7 +50,7 @@ func (h *ReviewHandler) CreateReview(c *gin.Context) {
 		apperror.Wrap(apperror.ErrBadRequest, err).HTTPError(c)
 		return
 	}
-	review, err := h.service.CreateReview(c, productID, userID, &req)
+	review, err := h.service.CreateReview(c.Request.Context(), productID, userID, &req)
 	if err != nil {
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
 		return
@@ -70,7 +70,7 @@ func (h *ReviewHandler) UpdateReview(c *gin.Context) {
 		apperror.Wrap(apperror.ErrBadRequest, err).HTTPError(c)
 		return
 	}
-	review, err := h.service.UpdateReview(c, reviewID, userID, &req)
+	review, err := h.service.UpdateReview(c.Request.Context(), reviewID, userID, &req)
 	if err != nil {
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
 		return
@@ -85,7 +85,7 @@ func (h *ReviewHandler) DeleteReview(c *gin.Context) {
 		return
 	}
 	reviewID := c.Param("reviewId")
-	if err := h.service.DeleteReview(c, reviewID, userID); err != nil {
+	if err := h.service.DeleteReview(c.Request.Context(), reviewID, userID); err != nil {
 		apperror.ToHTTPError(c, err, http.StatusInternalServerError, "Something went wrong")
 		return
 	}

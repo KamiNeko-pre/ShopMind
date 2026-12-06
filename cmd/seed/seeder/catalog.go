@@ -11,9 +11,9 @@ const (
 	// seedAdminPasswordHash matches scripts/seed.sql ("admin123" bcrypt cost 10).
 	seedAdminPasswordHash = "$2a$10$31sruWVh64GtIJ9pQj..LuqBtTVqDEmkUNBHelX3/JhXSM9XqItYy"
 
-	// DefaultEmbeddingModel aligns with knowledge_chunks.embedding vector(1536).
+	// DefaultEmbeddingModel aligns with local bge-small-zh-v1.5-f16 / knowledge_chunks.embedding vector(512).
 	DefaultEmbeddingModel   = "text-embedding-3-small"
-	ExpectedEmbeddingDims   = 1536
+	ExpectedEmbeddingDims   = 512
 	EmbeddingBatchSize      = 32
 	EmbeddingRequestTimeout = 30 * time.Second
 )

@@ -38,16 +38,16 @@ type fakeDB struct {
 	onCommit func()
 }
 
-func (f *fakeDB) GetDB() *gorm.DB                               { return nil }
-func (f *fakeDB) AutoMigrate(...any) error                      { return nil }
-func (f *fakeDB) WithTransaction(fn func() error) error         { return fn() }
-func (f *fakeDB) Create(context.Context, any) error             { return nil }
-func (f *fakeDB) CreateInBatches(context.Context, any, int) error { return nil }
-func (f *fakeDB) Update(context.Context, any) error             { return nil }
-func (f *fakeDB) Delete(context.Context, any, ...dbs.FindOption) error { return nil }
-func (f *fakeDB) FindById(context.Context, string, any) error   { return nil }
-func (f *fakeDB) FindOne(context.Context, any, ...dbs.FindOption) error { return nil }
-func (f *fakeDB) Find(context.Context, any, ...dbs.FindOption) error { return nil }
+func (f *fakeDB) GetDB() *gorm.DB                                             { return nil }
+func (f *fakeDB) AutoMigrate(...any) error                                    { return nil }
+func (f *fakeDB) WithTransaction(fn func() error) error                       { return fn() }
+func (f *fakeDB) Create(context.Context, any) error                           { return nil }
+func (f *fakeDB) CreateInBatches(context.Context, any, int) error             { return nil }
+func (f *fakeDB) Update(context.Context, any) error                           { return nil }
+func (f *fakeDB) Delete(context.Context, any, ...dbs.FindOption) error        { return nil }
+func (f *fakeDB) FindById(context.Context, string, any) error                 { return nil }
+func (f *fakeDB) FindOne(context.Context, any, ...dbs.FindOption) error       { return nil }
+func (f *fakeDB) Find(context.Context, any, ...dbs.FindOption) error          { return nil }
 func (f *fakeDB) Count(context.Context, any, *int64, ...dbs.FindOption) error { return nil }
 func (f *fakeDB) RunInTx(_ context.Context, fn func(txDB dbs.Database) error) error {
 	f.mu.Lock()
@@ -79,6 +79,10 @@ func (r *fakeProposalRepo) Create(_ context.Context, p *model.AgentActionProposa
 	cp := *p
 	r.proposals[p.ID] = &cp
 	return nil
+}
+
+func (r *fakeProposalRepo) CreateInTx(ctx context.Context, _ dbs.Database, p *model.AgentActionProposal) error {
+	return r.Create(ctx, p)
 }
 
 func (r *fakeProposalRepo) GetByID(_ context.Context, id string) (*model.AgentActionProposal, error) {
@@ -202,6 +206,15 @@ func (r *fakeSessionRepo) AppendMessage(_ context.Context, m *model.AgentMessage
 	}
 	cp := *m
 	r.messages[m.SessionID] = append(r.messages[m.SessionID], &cp)
+	return nil
+}
+
+func (r *fakeSessionRepo) AppendMessages(ctx context.Context, _ string, messages []*model.AgentMessage) error {
+	for _, msg := range messages {
+		if err := r.AppendMessage(ctx, msg); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -404,8 +417,10 @@ func TestProposalService_ConfirmPlaceOrderIdempotencyAndInsufficientStockReplan(
 	require.NoError(t, sessRepo.Create(ctx, sess))
 
 	payloadBytes, _ := json.Marshal(model.PlaceOrderPayload{
-		Lines:      []model.PlaceOrderLinePayload{{ProductID: "prod-1", Quantity: 1, UnitPrice: 100}},
-		CouponCode: "SAVE10",
+		Lines:           []model.PlaceOrderLinePayload{{ProductID: "prod-1", Quantity: 1, UnitPrice: 100}},
+		CouponCode:      "SAVE10",
+		ShippingAddress: "100 Main Street",
+		Note:            "Leave at the door",
 	})
 	dryRunBytes, _ := json.Marshal(tools.PlaceOrderDryRun{
 		Budget:     100,
@@ -429,6 +444,10 @@ func TestProposalService_ConfirmPlaceOrderIdempotencyAndInsufficientStockReplan(
 	ordSvc := &fakeOrderSvc{
 		placeOrderInTxFn: func(_ context.Context, _ dbs.Database, req *domain.PlaceOrderReq) (*orderModel.Order, error) {
 			placeCalls++
+			assert.Equal(t, 100.0, derefPrice(req.MaxFinalPrice))
+			assert.Equal(t, 90.0, derefPrice(req.ExpectedFinalPrice))
+			assert.Equal(t, "100 Main Street", req.ShippingAddress)
+			assert.Equal(t, "Leave at the door", req.Note)
 			return &orderModel.Order{ID: "ord-new-1", UserID: req.UserID, FinalPrice: 90, Status: orderModel.OrderStatusPendingPayment}, nil
 		},
 	}
@@ -464,6 +483,17 @@ func TestProposalService_ConfirmPlaceOrderIdempotencyAndInsufficientStockReplan(
 	res2, err := svc.ConfirmProposal(ctx, "prop-order-1", "user-1", "customer", "idem-1")
 	require.NoError(t, err)
 	assert.True(t, res2.Replayed)
+	assert.Equal(t, 1, placeCalls)
+	// An idempotent response also has to recover session metadata for proposals
+	// committed before the instance could synchronize its session.
+	require.NoError(t, sessRepo.UpdateStatus(ctx, sess.ID, model.SessionStatusWaitingApproval))
+	require.NoError(t, sessRepo.UpdateActiveOrder(ctx, sess.ID, nil))
+	_, err = svc.ConfirmProposal(ctx, "prop-order-1", "user-1", "customer", "idem-1")
+	require.NoError(t, err)
+	recoveredSession, err := sessRepo.GetByID(ctx, sess.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.SessionStatusActive, recoveredSession.Status)
+	assert.Equal(t, &res1.Order.ID, recoveredSession.ActiveOrderID)
 	assert.Equal(t, 1, placeCalls)
 
 	// Different idempotency key on executed proposal -> 409 conflict
@@ -513,6 +543,22 @@ func TestProposalService_ConfirmPlaceOrderIdempotencyAndInsufficientStockReplan(
 	assert.Equal(t, model.ProposalStatusPending, stockConflict.ReplanProposal.Status)
 	origAfter, _ := propRepo.GetByID(ctx, "prop-order-2")
 	assert.Equal(t, model.ProposalStatusConflicted, origAfter.Status)
+
+	// Losing the first 409 must not lose the already-created replacement.
+	_, err = svcWithReplan.ConfirmProposal(ctx, "prop-order-2", "user-1", "customer", "idem-2")
+	var replayedConflict *InsufficientStockConflictError
+	require.ErrorAs(t, err, &replayedConflict)
+	require.NotNil(t, replayedConflict.ReplanProposal)
+	assert.Equal(t, stockConflict.ReplanProposal.ID, replayedConflict.ReplanProposal.ID)
+	_, err = svcWithReplan.ConfirmProposal(ctx, "prop-order-2", "user-1", "customer", "another-key")
+	assert.ErrorIs(t, err, ErrProposalConflict)
+}
+
+func derefPrice(v *float64) float64 {
+	if v != nil {
+		return *v
+	}
+	return -1
 }
 
 func TestProposalService_PostPurchaseGatesDriftExpiryAndActions(t *testing.T) {
@@ -902,13 +948,13 @@ func TestProposalService_CommitErrorAndInsufficientStockConflictGuards(t *testin
 	}).(*proposalService)
 
 	beforeProps, _ := propRepo.ListBySession(ctx, "sess-1")
-	err = ps.handleInsufficientStockConflict(ctx, "prop-already-conflicted", &orderSvc.InsufficientStockError{ProductID: "p1", Requested: 1})
+	err = ps.handleInsufficientStockConflict(ctx, "prop-already-conflicted", "idem-stock", &orderSvc.InsufficientStockError{ProductID: "p1", Requested: 1})
 	require.ErrorIs(t, err, ErrProposalConflict)
 	assert.Equal(t, 0, replanner.calls)
 	afterProps, _ := propRepo.ListBySession(ctx, "sess-1")
 	assert.Len(t, afterProps, len(beforeProps))
 
-	// 3. Failed mark-conflicted transaction must return error and NOT create a replan proposal
+	// 3. A commit failure must win over the prepared stock conflict response.
 	require.NoError(t, propRepo.Create(ctx, &model.AgentActionProposal{
 		ID:           "prop-mark-fail",
 		SessionID:    "sess-1",
@@ -927,9 +973,9 @@ func TestProposalService_CommitErrorAndInsufficientStockConflictGuards(t *testin
 		TraceRepo:    traceRepo,
 		Replanner:    replanner,
 	}).(*proposalService)
-	err = psFailMark.handleInsufficientStockConflict(ctx, "prop-mark-fail", &orderSvc.InsufficientStockError{ProductID: "p1", Requested: 1})
+	err = psFailMark.handleInsufficientStockConflict(ctx, "prop-mark-fail", "idem-mark", &orderSvc.InsufficientStockError{ProductID: "p1", Requested: 1})
 	require.ErrorIs(t, err, commitErr)
-	assert.Equal(t, 0, replanner.calls)
+	previousCalls := replanner.calls
 
 	// 4. Malformed payload_json surfaces decode error cleanly without invoking replanner
 	require.NoError(t, propRepo.Create(ctx, &model.AgentActionProposal{
@@ -942,9 +988,9 @@ func TestProposalService_CommitErrorAndInsufficientStockConflictGuards(t *testin
 		Status:       model.ProposalStatusPending,
 		ExpiresAt:    time.Now().UTC().Add(10 * time.Minute),
 	}))
-	err = ps.handleInsufficientStockConflict(ctx, "prop-bad-json", &orderSvc.InsufficientStockError{ProductID: "p1", Requested: 1})
+	err = ps.handleInsufficientStockConflict(ctx, "prop-bad-json", "idem-json", &orderSvc.InsufficientStockError{ProductID: "p1", Requested: 1})
 	var stockConflict *InsufficientStockConflictError
 	require.ErrorAs(t, err, &stockConflict)
 	assert.Contains(t, stockConflict.ReplanError, "decode original payload")
-	assert.Equal(t, 0, replanner.calls)
+	assert.Equal(t, previousCalls, replanner.calls)
 }

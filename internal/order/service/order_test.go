@@ -152,6 +152,10 @@ func (suite *OrderServiceTestSuite) TestGetMyOrders() {
 }
 
 func (suite *OrderServiceTestSuite) TestPlaceOrder() {
+	const address = "Chen, 555-0101\n12 Main St, Seattle, US"
+	const note = "Leave at reception"
+	quote, budget := 20.0, 25.0
+	staleQuote, insufficientBudget := 19.0, 18.0
 	// happyPath wires the common mocks for a successful PlaceOrder for one productID×qty=2 line.
 	happyPath := func(couponCode string, discount float64) {
 		suite.mockProductRepo.On("GetProductByID", mock.Anything, "productID").
@@ -167,19 +171,39 @@ func (suite *OrderServiceTestSuite) TestPlaceOrder() {
 	}
 
 	tests := []struct {
-		name    string
-		req     *domain.PlaceOrderReq
-		setup   func()
-		wantErr bool
-		sleep   bool
+		name          string
+		req           *domain.PlaceOrderReq
+		setup         func()
+		wantErr       bool
+		sleep         bool
+		expectedError error
 	}{
 		{
 			name: "Success",
 			req: &domain.PlaceOrderReq{
-				UserID: "userID",
-				Lines:  []domain.PlaceOrderLineReq{{ProductID: "productID", Quantity: 2}},
+				UserID: "userID", ShippingAddress: address, Note: note,
+				ExpectedFinalPrice: &quote, MaxFinalPrice: &budget,
+				Lines: []domain.PlaceOrderLineReq{{ProductID: "productID", Quantity: 2}},
 			},
 			setup: func() { happyPath("", 0) },
+		},
+		{
+			name: "Stale quote",
+			req: &domain.PlaceOrderReq{UserID: "userID", ExpectedFinalPrice: &staleQuote, MaxFinalPrice: &budget,
+				Lines: []domain.PlaceOrderLineReq{{ProductID: "productID", Quantity: 2}}},
+			setup: func() {
+				suite.mockProductRepo.On("GetProductByID", mock.Anything, "productID").Return(&model.Product{Price: 10}, nil).Once()
+			},
+			wantErr: true, expectedError: ErrQuoteChanged,
+		},
+		{
+			name: "Quote exceeds the budget",
+			req: &domain.PlaceOrderReq{UserID: "userID", ExpectedFinalPrice: &quote, MaxFinalPrice: &insufficientBudget,
+				Lines: []domain.PlaceOrderLineReq{{ProductID: "productID", Quantity: 2}}},
+			setup: func() {
+				suite.mockProductRepo.On("GetProductByID", mock.Anything, "productID").Return(&model.Product{Price: 10}, nil).Once()
+			},
+			wantErr: true, expectedError: ErrQuoteChanged,
 		},
 		{
 			name: "GetProductByID fail",
@@ -306,9 +330,15 @@ func (suite *OrderServiceTestSuite) TestPlaceOrder() {
 			if tc.wantErr {
 				suite.Nil(order)
 				suite.NotNil(err)
+				if tc.expectedError != nil {
+					suite.ErrorIs(err, tc.expectedError)
+				}
 			} else {
-				suite.NotNil(order)
-				suite.Nil(err)
+				suite.Require().NoError(err)
+				suite.Require().NotNil(order)
+				result := domain.OrderFromModel(order)
+				suite.Equal(tc.req.ShippingAddress, result.ShippingAddress)
+				suite.Equal(tc.req.Note, result.Note)
 			}
 			if tc.sleep {
 				time.Sleep(20 * time.Millisecond)
@@ -427,7 +457,7 @@ func (suite *OrderServiceTestSuite) TestUpdateOrderStatus() {
 		{
 			name: "Success",
 			setup: func() {
-				suite.mockRepo.On("GetOrderByID", mock.Anything, "orderID", false).
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
 					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusInProgress}, nil).Times(1)
 				suite.mockRepo.On("UpdateOrder", mock.Anything, &model.Order{
 					ID: "orderID", UserID: "userID", Status: model.OrderStatusDone,
@@ -441,7 +471,7 @@ func (suite *OrderServiceTestSuite) TestUpdateOrderStatus() {
 		{
 			name: "GetOrder fail",
 			setup: func() {
-				suite.mockRepo.On("GetOrderByID", mock.Anything, "orderID", false).
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
 					Return(nil, errors.New("not found")).Times(1)
 			},
 			wantErr: true,
@@ -449,7 +479,7 @@ func (suite *OrderServiceTestSuite) TestUpdateOrderStatus() {
 		{
 			name: "Update fail",
 			setup: func() {
-				suite.mockRepo.On("GetOrderByID", mock.Anything, "orderID", false).
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
 					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusInProgress}, nil).Times(1)
 				suite.mockRepo.On("UpdateOrder", mock.Anything, &model.Order{
 					ID: "orderID", UserID: "userID", Status: model.OrderStatusDone,
@@ -460,7 +490,7 @@ func (suite *OrderServiceTestSuite) TestUpdateOrderStatus() {
 		{
 			name: "GetUser fail (goroutine)",
 			setup: func() {
-				suite.mockRepo.On("GetOrderByID", mock.Anything, "orderID", false).
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
 					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusInProgress}, nil).Times(1)
 				suite.mockRepo.On("UpdateOrder", mock.Anything, &model.Order{
 					ID: "orderID", UserID: "userID", Status: model.OrderStatusDone,
@@ -473,7 +503,7 @@ func (suite *OrderServiceTestSuite) TestUpdateOrderStatus() {
 		{
 			name: "Send notification fail (goroutine)",
 			setup: func() {
-				suite.mockRepo.On("GetOrderByID", mock.Anything, "orderID", false).
+				suite.mockRepo.On("GetOrderByIDForUpdate", mock.Anything, "orderID").
 					Return(&model.Order{ID: "orderID", UserID: "userID", Status: model.OrderStatusInProgress}, nil).Times(1)
 				suite.mockRepo.On("UpdateOrder", mock.Anything, &model.Order{
 					ID: "orderID", UserID: "userID", Status: model.OrderStatusDone,

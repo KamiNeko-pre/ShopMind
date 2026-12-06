@@ -92,32 +92,26 @@ func (p *Provider) CreateIntent(ctx context.Context, params payment.CreateIntent
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+p.secretKey)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if params.IdempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", params.IdempotencyKey)
 	}
+	return p.requestIntent(req, "create intent")
+}
 
-	resp, err := p.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("stripe create intent: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := io.ReadAll(resp.Body)
+// GetIntent retrieves the current status and client secret of an existing Stripe PaymentIntent.
+func (p *Provider) GetIntent(ctx context.Context, id string) (*payment.Intent, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.apiBase+"/v1/payment_intents/"+url.PathEscape(id), nil)
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode >= 400 {
-		var se stripeError
-		_ = json.Unmarshal(body, &se)
-		return nil, fmt.Errorf("stripe create intent: status=%d type=%s code=%s message=%s",
-			resp.StatusCode, se.Error.Type, se.Error.Code, se.Error.Message)
-	}
+	return p.requestIntent(req, "get intent")
+}
 
+func (p *Provider) requestIntent(req *http.Request, operation string) (*payment.Intent, error) {
 	var pi stripePaymentIntent
-	if err := json.Unmarshal(body, &pi); err != nil {
-		return nil, fmt.Errorf("stripe create intent: decode body: %w", err)
+	if err := p.requestJSON(req, operation, &pi); err != nil {
+		return nil, err
 	}
 	return &payment.Intent{
 		ID:           pi.ID,
@@ -128,12 +122,37 @@ func (p *Provider) CreateIntent(ctx context.Context, params payment.CreateIntent
 	}, nil
 }
 
+func (p *Provider) requestJSON(req *http.Request, operation string, result any) error {
+	req.Header.Set("Authorization", "Bearer "+p.secretKey)
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("stripe %s: %w", operation, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= 400 {
+		var se stripeError
+		_ = json.Unmarshal(body, &se)
+		return fmt.Errorf("stripe %s: status=%d type=%s code=%s message=%s",
+			operation, resp.StatusCode, se.Error.Type, se.Error.Code, se.Error.Message)
+	}
+
+	if err := json.Unmarshal(body, result); err != nil {
+		return fmt.Errorf("stripe %s: decode body: %w", operation, err)
+	}
+	return nil
+}
+
 // stripeEvent mirrors the relevant subset of the Stripe webhook event envelope.
 type stripeEvent struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
 	Data struct {
-		Object stripePaymentIntent `json:"object"`
+		Object json.RawMessage `json:"object"`
 	} `json:"data"`
 }
 
@@ -170,23 +189,29 @@ func (p *Provider) VerifyWebhook(payloadBytes []byte, signatureHeader string) (*
 		return nil, fmt.Errorf("stripe webhook: decode body: %w", err)
 	}
 
-	// Re-decode metadata since the inner object's metadata field is provider-specific.
-	var inner struct {
-		Data struct {
-			Object struct {
-				Metadata map[string]string `json:"metadata"`
-			} `json:"object"`
-		} `json:"data"`
+	event := &payment.Event{ID: ev.ID, Type: payment.EventType(ev.Type), Raw: payloadBytes}
+	switch event.Type {
+	case payment.EventRefundCreated, payment.EventRefundUpdated, payment.EventRefundFailed:
+		var refund stripeRefund
+		if err := json.Unmarshal(ev.Data.Object, &refund); err != nil {
+			return nil, fmt.Errorf("stripe webhook: decode refund: %w", err)
+		}
+		event.LocalRefundID = refund.Metadata[refundMetadataKey]
+		event.Refund = &refund.Refund
+	default:
+		var intent struct {
+			ID       string            `json:"id"`
+			Metadata map[string]string `json:"metadata"`
+		}
+		if len(ev.Data.Object) > 0 {
+			if err := json.Unmarshal(ev.Data.Object, &intent); err != nil {
+				return nil, fmt.Errorf("stripe webhook: decode object: %w", err)
+			}
+		}
+		event.PaymentIntentID = intent.ID
+		event.OrderID = intent.Metadata["order_id"]
 	}
-	_ = json.Unmarshal(payloadBytes, &inner)
-
-	return &payment.Event{
-		ID:              ev.ID,
-		Type:            payment.EventType(ev.Type),
-		PaymentIntentID: ev.Data.Object.ID,
-		OrderID:         inner.Data.Object.Metadata["order_id"],
-		Raw:             payloadBytes,
-	}, nil
+	return event, nil
 }
 
 // parseStripeSignature extracts t=<unix> and one or more v1=<hex> fields from the header.

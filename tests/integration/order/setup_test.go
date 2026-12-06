@@ -55,11 +55,16 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func makeRequest(method, url string, body interface{}, token string) *httptest.ResponseRecorder {
+func makeRequest(method, url string, body interface{}, token string, headers ...http.Header) *httptest.ResponseRecorder {
 	requestBody, _ := json.Marshal(body)
 	request, _ := http.NewRequest(method, url, bytes.NewBuffer(requestBody))
 	if token != "" {
 		request.Header.Add("Authorization", "Bearer "+token)
+	}
+	for _, header := range headers {
+		for key, values := range header {
+			request.Header[key] = values
+		}
 	}
 	writer := httptest.NewRecorder()
 	testRouter.ServeHTTP(writer, request)

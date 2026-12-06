@@ -2,8 +2,12 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -19,6 +23,7 @@ import (
 	"goshop/pkg/eventbus"
 	"goshop/pkg/notification"
 	"goshop/pkg/paging"
+	"goshop/pkg/payment"
 )
 
 // ReservationTTL is how long a placed order holds reserved stock before the sweeper releases
@@ -58,6 +63,13 @@ type OrderService interface {
 	SweepExpiredReservations(ctx context.Context, batchSize int) (int, error)
 }
 
+// TransactionalOrderService also applies a payment update while holding the order lock.
+type TransactionalOrderService interface {
+	OrderService
+	LockOrderForPayment(ctx context.Context, txDB dbs.Database, orderID string) (*model.Order, error)
+	ApplyPaymentStatusInTx(ctx context.Context, txDB dbs.Database, orderID string, updatePayment func(model.OrderStatus) (model.OrderStatus, error)) (afterCommit func(), err error)
+}
+
 type orderService struct {
 	validator       validation.Validation
 	db              dbs.Database
@@ -84,7 +96,7 @@ func NewOrderService(
 	reservationRepo orderRepo.ReservationRepository,
 	couponSvc CouponService,
 	notifier notification.Notifier,
-) OrderService {
+) TransactionalOrderService {
 	return &orderService{
 		validator:       validator,
 		db:              db,
@@ -101,15 +113,62 @@ func (s *orderService) PlaceOrder(ctx context.Context, req *domain.PlaceOrderReq
 	if err := s.validator.ValidateStruct(req); err != nil {
 		return nil, err
 	}
+	if len(req.IdempotencyKey) > 255 {
+		return nil, apperror.ErrBadRequest
+	}
+
+	// Fingerprint validated checkout fields independently of cart line order.
+	var requestHash string
+	if req.IdempotencyKey != "" {
+		canonical := *req
+		canonical.Lines = slices.Clone(req.Lines)
+		sort.Slice(canonical.Lines, func(i, j int) bool {
+			a, b := canonical.Lines[i], canonical.Lines[j]
+			if a.ProductID == b.ProductID {
+				return a.Quantity < b.Quantity
+			}
+			return a.ProductID < b.ProductID
+		})
+		body, err := json.Marshal(canonical)
+		if err != nil {
+			return nil, err
+		}
+		digest := sha256.Sum256(body)
+		requestHash = hex.EncodeToString(digest[:])
+	}
 
 	var order *model.Order
+	var created bool
 	txErr := s.db.RunInTx(ctx, func(txDB dbs.Database) error {
+		if req.IdempotencyKey != "" {
+			checkout, err := orderRepo.ClaimCheckout(ctx, txDB, req.UserID, req.IdempotencyKey, requestHash)
+			if err != nil {
+				return err
+			}
+			if checkout != nil {
+				if checkout.RequestHash != requestHash {
+					return ErrOrderIdempotencyConflict
+				}
+				order, err = orderRepo.NewOrderRepository(txDB).GetOrderByID(ctx, checkout.OrderID, true)
+				return err
+			}
+		}
 		var err error
 		order, err = s.PlaceOrderInTx(ctx, txDB, req)
-		return err
+		if err != nil {
+			return err
+		}
+		created = true
+		if req.IdempotencyKey != "" {
+			return orderRepo.CompleteCheckout(ctx, txDB, req.UserID, req.IdempotencyKey, order.ID)
+		}
+		return nil
 	})
 	if txErr != nil {
 		return nil, txErr
+	}
+	if !created {
+		return order, nil
 	}
 
 	go func(orderID, userID string) {
@@ -171,6 +230,16 @@ func (s *orderService) PlaceOrderInTx(ctx context.Context, txDB dbs.Database, re
 		couponID = coupon.ID
 	}
 
+	finalCents := payment.USDMinorUnits(totalPrice - discountAmount)
+	quoteChanged := req.ExpectedFinalPrice != nil && finalCents != payment.USDMinorUnits(*req.ExpectedFinalPrice)
+	overBudget := req.MaxFinalPrice != nil && finalCents > payment.USDMinorUnits(*req.MaxFinalPrice)
+	if quoteChanged || overBudget {
+		return nil, ErrQuoteChanged
+	}
+	if finalCents < payment.MinimumUSDChargeCents {
+		return nil, payment.ErrAmountTooLow
+	}
+
 	// Reserve stock + create order + persist reservations + bump coupon usage atomically.
 	// Reservations hold inventory until payment clears or the sweeper releases them.
 	// Sort lines by ProductID ASC when reserving stock to prevent AB-BA deadlocks.
@@ -184,6 +253,8 @@ func (s *orderService) PlaceOrderInTx(ctx context.Context, txDB dbs.Database, re
 		return nil, err
 	}
 	o.Status = model.OrderStatusPendingPayment
+	o.ShippingAddress = req.ShippingAddress
+	o.Note = req.Note
 	if err := txOrderRepo.UpdateOrder(ctx, o); err != nil {
 		return nil, err
 	}
@@ -236,6 +307,10 @@ func (s *orderService) GetOrderByID(ctx context.Context, id string) (*model.Orde
 	return order, nil
 }
 
+func (s *orderService) LockOrderForPayment(ctx context.Context, txDB dbs.Database, orderID string) (*model.Order, error) {
+	return orderRepo.LockOrder(ctx, txDB, orderID)
+}
+
 func (s *orderService) GetOrderForActor(ctx context.Context, orderID, actorID, actorRole string) (*model.Order, error) {
 	order, err := s.repo.GetOrderByID(ctx, orderID, true)
 	if err != nil {
@@ -264,23 +339,42 @@ func (s *orderService) GetAllOrders(ctx context.Context, req *domain.ListOrderRe
 }
 
 func (s *orderService) UpdateOrderStatus(ctx context.Context, orderID string, status model.OrderStatus) (*model.Order, error) {
-	order, err := s.repo.GetOrderByID(ctx, orderID, false)
-	if err != nil {
-		return nil, err
+	if status == model.OrderStatusCancelled {
+		return s.CancelUnpaidOrderSystem(ctx, orderID)
 	}
-
-	if !status.IsValid() {
-		return nil, apperror.ErrInvalidStatus
-	}
-	if !order.Status.CanTransitionTo(status) {
+	if status != model.OrderStatusInProgress && status != model.OrderStatusDone {
 		return nil, apperror.ErrInvalidStatus
 	}
 
-	order.Status = status
-	if err := s.repo.UpdateOrder(ctx, order); err != nil {
+	var order *model.Order
+	changed := false
+	if err := s.db.RunInTx(ctx, func(txDB dbs.Database) error {
+		txOrderRepo, _, _, _ := s.txRepos(txDB)
+		var err error
+		order, err = txOrderRepo.GetOrderByIDForUpdate(ctx, orderID)
+		if err != nil {
+			return err
+		}
+		if order.Status == status {
+			return nil
+		}
+		if (order.Status != model.OrderStatusPaid || status != model.OrderStatusInProgress) &&
+			(order.Status != model.OrderStatusInProgress || status != model.OrderStatusDone) {
+			return apperror.ErrInvalidStatus
+		}
+		order.Status = status
+		changed = true
+		return txOrderRepo.UpdateOrder(ctx, order)
+	}); err != nil {
 		return nil, err
 	}
+	if changed {
+		s.notifyOrderStatusChanged(order.ID, order.UserID, status)
+	}
+	return order, nil
+}
 
+func (s *orderService) notifyOrderStatusChanged(orderID, userID string, status model.OrderStatus) {
 	go func(oID, uID, st string) {
 		notifyCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -289,12 +383,13 @@ func (s *orderService) UpdateOrderStatus(ctx context.Context, orderID string, st
 			logger.Error("Failed to get user for notification: ", err)
 			return
 		}
+		if user == nil {
+			return
+		}
 		if err := s.notifier.SendOrderStatusChanged(notifyCtx, oID, user.Email, st); err != nil {
 			logger.Error("Failed to send order status changed notification: ", err)
 		}
-	}(order.ID, order.UserID, string(status))
-
-	return order, nil
+	}(orderID, userID, string(status))
 }
 
 func (s *orderService) MarkOrderPaid(ctx context.Context, orderID string) (*model.Order, error) {
@@ -307,34 +402,8 @@ func (s *orderService) MarkOrderPaid(ctx context.Context, orderID string) (*mode
 		if err != nil {
 			return err
 		}
-		if lockedOrder.Status == model.OrderStatusPaid {
-			order = lockedOrder
-			return nil // idempotent: already committed
-		}
-		if lockedOrder.Status == model.OrderStatusCancelled ||
-			lockedOrder.Status == model.OrderStatusPaymentFailed ||
-			lockedOrder.Status == model.OrderStatusDone ||
-			lockedOrder.Status == model.OrderStatusInProgress {
-			return apperror.ErrInvalidStatus
-		}
-
-		reservations, err := txReservationRepo.FindActiveByOrderID(ctx, lockedOrder.ID)
+		committedProductIDs, err = commitLockedOrder(ctx, txOrderRepo, txProductRepo, txReservationRepo, lockedOrder)
 		if err != nil {
-			return err
-		}
-		sortReservationsByProductID(reservations)
-		for _, res := range reservations {
-			if err := txProductRepo.CommitReservation(ctx, res.ProductID, res.Quantity); err != nil {
-				return fmt.Errorf("commit reservation %s: %w", res.ID, err)
-			}
-			committedProductIDs = append(committedProductIDs, res.ProductID)
-		}
-		ids := reservationIDs(reservations)
-		if err := txReservationRepo.UpdateStatus(ctx, ids, model.ReservationStatusCommitted); err != nil {
-			return err
-		}
-		lockedOrder.Status = model.OrderStatusPaid
-		if err := txOrderRepo.UpdateOrder(ctx, lockedOrder); err != nil {
 			return err
 		}
 		order = lockedOrder
@@ -345,6 +414,76 @@ func (s *orderService) MarkOrderPaid(ctx context.Context, orderID string) (*mode
 	}
 	s.publishLowStock(ctx, committedProductIDs)
 	return order, nil
+}
+
+func commitLockedOrder(ctx context.Context, orders orderRepo.OrderRepository, products orderRepo.ProductRepository, reservations orderRepo.ReservationRepository, order *model.Order) ([]string, error) {
+	switch order.Status {
+	case model.OrderStatusPaid:
+		return nil, nil
+	case model.OrderStatusPendingPayment, model.OrderStatusPaymentFailed, model.OrderStatusNew:
+	default:
+		return nil, apperror.ErrInvalidStatus
+	}
+	active, err := reservations.FindActiveByOrderID(ctx, order.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(active) == 0 {
+		return nil, apperror.ErrInvalidStatus
+	}
+	sortReservationsByProductID(active)
+	productIDs := make([]string, 0, len(active))
+	for _, res := range active {
+		if err := products.CommitReservation(ctx, res.ProductID, res.Quantity); err != nil {
+			return nil, fmt.Errorf("commit reservation %s: %w", res.ID, err)
+		}
+		productIDs = append(productIDs, res.ProductID)
+	}
+	if err := reservations.UpdateStatus(ctx, reservationIDs(active), model.ReservationStatusCommitted); err != nil {
+		return nil, err
+	}
+	order.Status = model.OrderStatusPaid
+	return productIDs, orders.UpdateOrder(ctx, order)
+}
+
+// ApplyPaymentStatusInTx locks the order before the payment row can change, matching
+// the lock order used by refunds. The caller runs afterCommit only after a successful commit.
+func (s *orderService) ApplyPaymentStatusInTx(ctx context.Context, txDB dbs.Database, orderID string, updatePayment func(model.OrderStatus) (model.OrderStatus, error)) (func(), error) {
+	orders, products, reservations, _ := s.txRepos(txDB)
+	order, err := orders.GetOrderByIDForUpdate(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	status, err := updatePayment(order.Status)
+	if err != nil {
+		return nil, err
+	}
+	switch status {
+	case "":
+		return nil, nil
+	case model.OrderStatusPaid:
+		productIDs, err := commitLockedOrder(ctx, orders, products, reservations, order)
+		if err != nil {
+			return nil, err
+		}
+		return func() { s.publishLowStock(ctx, productIDs) }, nil
+	case model.OrderStatusCancelled:
+		return nil, cancelLockedUnpaidOrder(ctx, orders, products, reservations, order)
+	case model.OrderStatusPaymentFailed:
+		if order.Status == status {
+			return nil, nil
+		}
+		if order.Status != model.OrderStatusPendingPayment {
+			return nil, apperror.ErrInvalidStatus
+		}
+		order.Status = status
+		if err := orders.UpdateOrder(ctx, order); err != nil {
+			return nil, err
+		}
+		return func() { s.notifyOrderStatusChanged(order.ID, order.UserID, status) }, nil
+	default:
+		return nil, apperror.ErrInvalidStatus
+	}
 }
 
 // publishLowStock fires a LowStock event for each product whose available stock is at
@@ -419,22 +558,8 @@ func (s *orderService) CancelUnpaidOrderSystem(ctx context.Context, orderID stri
 		if err != nil {
 			return fmt.Errorf("lock order %s: %w", orderID, err)
 		}
-		if lockedOrder.Status == model.OrderStatusCancelled {
-			order = lockedOrder
-			return nil
-		}
-		switch lockedOrder.Status {
-		case model.OrderStatusNew, model.OrderStatusPendingPayment, model.OrderStatusPaymentFailed:
-		default:
-			return apperror.ErrInvalidStatus
-		}
-
-		if err := releaseActiveReservationsWithRepos(ctx, txProductRepo, txReservationRepo, lockedOrder.ID); err != nil {
-			return fmt.Errorf("release reservations for order %s: %w", lockedOrder.ID, err)
-		}
-		lockedOrder.Status = model.OrderStatusCancelled
-		if err := txOrderRepo.UpdateOrder(ctx, lockedOrder); err != nil {
-			return fmt.Errorf("update order %s: %w", lockedOrder.ID, err)
+		if err := cancelLockedUnpaidOrder(ctx, txOrderRepo, txProductRepo, txReservationRepo, lockedOrder); err != nil {
+			return err
 		}
 		order = lockedOrder
 		return nil
@@ -443,6 +568,24 @@ func (s *orderService) CancelUnpaidOrderSystem(ctx context.Context, orderID stri
 		return nil, txErr
 	}
 	return order, nil
+}
+
+func cancelLockedUnpaidOrder(ctx context.Context, orders orderRepo.OrderRepository, products orderRepo.ProductRepository, reservations orderRepo.ReservationRepository, order *model.Order) error {
+	switch order.Status {
+	case model.OrderStatusCancelled:
+		return nil
+	case model.OrderStatusNew, model.OrderStatusPendingPayment, model.OrderStatusPaymentFailed:
+	default:
+		return apperror.ErrInvalidStatus
+	}
+	if err := releaseActiveReservationsWithRepos(ctx, products, reservations, order.ID); err != nil {
+		return fmt.Errorf("release reservations for order %s: %w", order.ID, err)
+	}
+	order.Status = model.OrderStatusCancelled
+	if err := orders.UpdateOrder(ctx, order); err != nil {
+		return fmt.Errorf("update order %s: %w", order.ID, err)
+	}
+	return nil
 }
 
 func (s *orderService) ExecutePaidCancelInTx(ctx context.Context, txDB dbs.Database, orderID string, expectedUpdatedAt *time.Time) (*model.Order, error) {
@@ -495,16 +638,18 @@ func (s *orderService) SweepExpiredReservations(ctx context.Context, batchSize i
 		return 0, nil
 	}
 
-	// Group by order so we can cancel each parent once.
-	byOrder := make(map[string][]*model.StockReservation, len(expired))
+	// The batch selects orders to process. An order can have more reservations
+	// than the rows returned in this batch.
+	byOrder := make(map[string]struct{}, len(expired))
 	for _, r := range expired {
-		byOrder[r.OrderID] = append(byOrder[r.OrderID], r)
+		byOrder[r.OrderID] = struct{}{}
 	}
 
 	released := 0
-	for orderID, group := range byOrder {
-		sortReservationsByProductID(group)
+	for orderID := range byOrder {
 		orderMissing := false
+		var cancelledOrder *model.Order
+		releasedForOrder := 0
 		txErr := s.db.RunInTx(ctx, func(txDB dbs.Database) error {
 			txOrderRepo, txProductRepo, txReservationRepo, _ := s.txRepos(txDB)
 
@@ -520,12 +665,18 @@ func (s *orderService) SweepExpiredReservations(ctx context.Context, batchSize i
 				}
 			} else if order.Status != model.OrderStatusPendingPayment &&
 				order.Status != model.OrderStatusNew &&
-				order.Status != model.OrderStatusPaymentFailed {
+				order.Status != model.OrderStatusPaymentFailed &&
+				order.Status != model.OrderStatusCancelled {
 				// Paid / fulfilled order's reservations should have been committed already,
 				// not released. Skip without touching stock.
 				return nil
 			}
-			for _, r := range group {
+			active, err := txReservationRepo.FindActiveByOrderID(ctx, orderID)
+			if err != nil || len(active) == 0 {
+				return err
+			}
+			sortReservationsByProductID(active)
+			for _, r := range active {
 				if err := txProductRepo.ReleaseReservation(ctx, r.ProductID, r.Quantity); err != nil {
 					// Drift recovery: if the counter is already drained (re-seed, prior
 					// half-completed sweep, etc.) treat the release as done so we can still
@@ -536,43 +687,29 @@ func (s *orderService) SweepExpiredReservations(ctx context.Context, batchSize i
 					logger.Warnf("sweep order %s: product %s reserved_quantity already drained, skipping release", orderID, r.ProductID)
 				}
 			}
-			ids := reservationIDs(group)
+			ids := reservationIDs(active)
 			if err := txReservationRepo.UpdateStatus(ctx, ids, model.ReservationStatusReleased); err != nil {
 				return err
 			}
-			if orderMissing {
+			releasedForOrder = len(active)
+			if orderMissing || order.Status == model.OrderStatusCancelled {
 				return nil
 			}
 			order.Status = model.OrderStatusCancelled
+			cancelledOrder = order
 			return txOrderRepo.UpdateOrder(ctx, order)
 		})
 		if txErr != nil {
 			logger.Errorf("sweep order %s: %s", orderID, txErr)
 			continue
 		}
-		if orderMissing {
-			logger.Warnf("sweep order %s: order row missing, released %d orphaned reservation(s)", orderID, len(group))
-			released += len(group)
-			continue
+		released += releasedForOrder
+		if orderMissing && releasedForOrder > 0 {
+			logger.Warnf("sweep order %s: order row missing, released %d orphaned reservation(s)", orderID, releasedForOrder)
 		}
-		released += len(group)
-
-		// Notify the buyer their reservation was released. Best-effort: failures only log.
-		go func(orderID string) {
-			notifyCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			order, err := s.repo.GetOrderByID(notifyCtx, orderID, false)
-			if err != nil {
-				return
-			}
-			user, err := s.userRepo.GetUserByID(notifyCtx, order.UserID)
-			if err != nil || user == nil {
-				return
-			}
-			if err := s.notifier.SendOrderStatusChanged(notifyCtx, order.ID, user.Email, string(model.OrderStatusCancelled)); err != nil {
-				logger.Errorf("sweep notify %s: %s", order.ID, err)
-			}
-		}(orderID)
+		if cancelledOrder != nil {
+			s.notifyOrderStatusChanged(cancelledOrder.ID, cancelledOrder.UserID, model.OrderStatusCancelled)
+		}
 	}
 	return released, nil
 }

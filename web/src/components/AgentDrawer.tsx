@@ -85,9 +85,10 @@ export default function AgentDrawer() {
 
       if (
         nextScene !== scene ||
-        (nextOrderId && nextOrderId !== activeOrderId)
+        nextOrderId !== activeOrderId
       ) {
         abortActiveStream()
+        setIsStreaming(false)
         setSession(null)
         setMessages([])
         setProposals([])
@@ -164,10 +165,11 @@ export default function AgentDrawer() {
     try {
       let currentSession = session
       if (!currentSession) {
-        currentSession = await createAgentSession({
-          scene,
-          ...(activeOrderId ? { active_order_id: activeOrderId } : {}),
-        })
+        currentSession = await createAgentSession(
+          { scene, active_order_id: activeOrderId },
+          controller.signal
+        )
+        if (controller.signal.aborted) return
         setSession(currentSession)
       }
 
@@ -176,6 +178,7 @@ export default function AgentDrawer() {
         message: trimmed,
         signal: controller.signal,
         onEvent: (ev) => {
+          if (controller.signal.aborted) return
           if (ev.type === 'delta' && ev.delta) {
             accumulated += ev.delta
             setStreamingContent(accumulated)
@@ -215,15 +218,14 @@ export default function AgentDrawer() {
                   )
                 : [...prev, { slotKey: incoming.id, proposal: incoming }]
             })
-          } else if (ev.type === 'done' && !accumulated.trim() && ev.content) {
+          } else if (ev.type === 'done' && ev.content) {
             accumulated = ev.content
             setStreamingContent(accumulated)
-          } else if (ev.type === 'error' && ev.error) {
-            setError(ev.error)
           }
         },
       })
 
+      if (controller.signal.aborted) return
       if (accumulated.trim()) {
         setMessages((prev) => [
           ...prev,
@@ -239,14 +241,15 @@ export default function AgentDrawer() {
       if (controller.signal.aborted) {
         return
       }
+      setStreamingContent('')
       setError(
         err instanceof Error ? err.message : 'Failed to communicate with agent.'
       )
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null
+        setIsStreaming(false)
       }
-      setIsStreaming(false)
     }
   }
 

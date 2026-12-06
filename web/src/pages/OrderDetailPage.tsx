@@ -7,6 +7,8 @@ import { openAgentDrawer } from '@/components/AgentDrawer'
 import LoadingSpinner from '@/components/LoadingSpinner'
 import {
   ORDER_PROGRESS_STEPS,
+  REFUND_STATUS_LABELS,
+  formatRefundAmount,
   getOrderDiscountAmount,
   getOrderFinalPrice,
   getOrderStatusColor,
@@ -23,6 +25,11 @@ export default function OrderDetailPage() {
     queryKey: ['order', id],
     queryFn: () => ordersApi.getOrder(id!),
     enabled: !!id,
+    staleTime: 0,
+    refetchInterval: (query) => {
+      const refund = query.state.data?.refund
+      return refund && refund.status !== 'resolved' ? 10_000 : false
+    },
   })
 
   const cancelMutation = useMutation({
@@ -78,6 +85,20 @@ export default function OrderDetailPage() {
           {getOrderStatusLabel(order.status)}
         </span>
       </div>
+
+      {order.refund && (
+        <section className="card mb-5" aria-labelledby="refund-heading">
+          <h2 id="refund-heading" className="font-semibold text-gray-900">Refund</h2>
+          <p role="status" className="mt-1 text-sm text-gray-700">
+            {REFUND_STATUS_LABELS[order.refund.status]} · {formatRefundAmount(order.refund)}
+          </p>
+          {order.refund.status === 'failed' && (
+            <p className="mt-1 text-sm text-gray-600">
+              The refund could not be sent. Contact support to arrange another way to receive it.
+            </p>
+          )}
+        </section>
+      )}
 
       {/* Progress Steps */}
       {order.status !== 'cancelled' && order.status !== 'payment_failed' && (
@@ -182,6 +203,23 @@ export default function OrderDetailPage() {
             </div>
           </div>
 
+          {(order.shipping_address || order.note) && (
+            <div className="card space-y-3 text-sm text-gray-700">
+              {order.shipping_address && (
+                <div>
+                  <h2 className="font-bold text-gray-900">Delivery Address</h2>
+                  <p className="mt-1 whitespace-pre-line break-words">{order.shipping_address}</p>
+                </div>
+              )}
+              {order.note && (
+                <div>
+                  <h2 className="font-bold text-gray-900">Order Note</h2>
+                  <p className="mt-1 whitespace-pre-line break-words">{order.note}</p>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Actions */}
           {(isOrderCancellable(order.status) ||
             order.status === 'paid' ||
@@ -189,6 +227,11 @@ export default function OrderDetailPage() {
             order.status === 'done') && (
             <div className="card space-y-2.5">
               <h2 className="font-bold text-gray-900 mb-3">Actions</h2>
+              {(order.status === 'pending_payment' || order.status === 'payment_failed') && (
+                <Link to={`/checkout/payment/${order.id}`} className="btn-primary w-full justify-center">
+                  {order.status === 'payment_failed' ? 'Retry Payment' : 'Continue to Payment'}
+                </Link>
+              )}
               {isOrderCancellable(order.status) && (
                 <button
                   onClick={() => cancelMutation.mutate()}

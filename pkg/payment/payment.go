@@ -27,6 +27,9 @@ const (
 	EventPaymentCanceled       EventType = "payment_intent.canceled"
 	EventPaymentProcessing     EventType = "payment_intent.processing"
 	EventPaymentRequiresAction EventType = "payment_intent.requires_action"
+	EventRefundCreated         EventType = "refund.created"
+	EventRefundUpdated         EventType = "refund.updated"
+	EventRefundFailed          EventType = "refund.failed"
 )
 
 // Event is the verified, normalized form of a provider webhook callback.
@@ -35,6 +38,8 @@ type Event struct {
 	Type            EventType
 	PaymentIntentID string
 	OrderID         string // pulled from the intent's metadata
+	LocalRefundID   string // pulled from the refund's metadata
+	Refund          *Refund
 	Raw             []byte
 }
 
@@ -50,7 +55,22 @@ type CreateIntentParams struct {
 // using a shared secret; callers should reject unverified events.
 type Provider interface {
 	CreateIntent(ctx context.Context, params CreateIntentParams) (*Intent, error)
+	GetIntent(ctx context.Context, id string) (*Intent, error)
 	VerifyWebhook(payload []byte, signatureHeader string) (*Event, error)
+}
+
+// Refund identifies a provider refund and the payment intent it returns funds to.
+type Refund struct {
+	ID              string `json:"id"`
+	PaymentIntentID string `json:"payment_intent"`
+	Status          string `json:"status"`
+	Amount          int64  `json:"amount"`
+	Currency        string `json:"currency"`
+}
+
+type RefundProvider interface {
+	CreateRefund(ctx context.Context, refundID, intentID string, amount int64) (*Refund, error)
+	GetRefund(ctx context.Context, providerRefundID string) (*Refund, error)
 }
 
 // ErrInvalidSignature is returned by VerifyWebhook when the provided signature header does not

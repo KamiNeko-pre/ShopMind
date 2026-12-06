@@ -59,6 +59,7 @@ type pgCatalogRow struct {
 	ReservedQuantity int     `gorm:"column:reserved_quantity"`
 	AvgRating        float64 `gorm:"column:avg_rating"`
 	ReviewCount      int     `gorm:"column:review_count"`
+	ReviewSummary    string  `gorm:"column:review_summary"`
 }
 
 func (r pgCatalogRow) toCatalogProduct() solver.CatalogProduct {
@@ -74,8 +75,16 @@ func (r pgCatalogRow) toCatalogProduct() solver.CatalogProduct {
 		ReservedQuantity: r.ReservedQuantity,
 		AvgRating:        r.AvgRating,
 		ReviewCount:      r.ReviewCount,
+		ReviewSummary:    r.ReviewSummary,
 	}
 }
+
+const pgCatalogSelectCols = `
+		SELECT p.id, p.code, p.name, COALESCE(p.description, '') AS description,
+		       COALESCE(p.category_id, '') AS category_id,
+		       p.price, p.active, p.stock_quantity, p.reserved_quantity, p.avg_rating, p.review_count,
+		       COALESCE((SELECT string_agg(r.comment, ' ' ORDER BY r.id ASC) FROM reviews r WHERE r.product_id = p.id AND r.deleted_at IS NULL), '') AS review_summary
+		FROM products p`
 
 // ListProductsByCategory returns all non-deleted products in categoryID ordered deterministically.
 func (r *PGCatalogReader) ListProductsByCategory(ctx context.Context, categoryID string) ([]solver.CatalogProduct, error) {
@@ -83,13 +92,9 @@ func (r *PGCatalogReader) ListProductsByCategory(ctx context.Context, categoryID
 		return nil, errors.New("catalog reader: database is nil")
 	}
 	var rows []pgCatalogRow
-	if err := r.db.GetDB().WithContext(ctx).Raw(`
-		SELECT id, code, name, COALESCE(description, '') AS description,
-		       COALESCE(category_id, '') AS category_id,
-		       price, active, stock_quantity, reserved_quantity, avg_rating, review_count
-		FROM products
-		WHERE deleted_at IS NULL AND category_id = ?
-		ORDER BY id ASC
+	if err := r.db.GetDB().WithContext(ctx).Raw(pgCatalogSelectCols+`
+		WHERE p.deleted_at IS NULL AND p.category_id = ?
+		ORDER BY p.id ASC
 	`, categoryID).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -106,12 +111,8 @@ func (r *PGCatalogReader) GetProductByID(ctx context.Context, productID string) 
 		return nil, errors.New("catalog reader: database is nil")
 	}
 	var rows []pgCatalogRow
-	if err := r.db.GetDB().WithContext(ctx).Raw(`
-		SELECT id, code, name, COALESCE(description, '') AS description,
-		       COALESCE(category_id, '') AS category_id,
-		       price, active, stock_quantity, reserved_quantity, avg_rating, review_count
-		FROM products
-		WHERE deleted_at IS NULL AND id = ?
+	if err := r.db.GetDB().WithContext(ctx).Raw(pgCatalogSelectCols+`
+		WHERE p.deleted_at IS NULL AND p.id = ?
 		LIMIT 1
 	`, productID).Scan(&rows).Error; err != nil {
 		return nil, err
@@ -235,7 +236,7 @@ func NewComputeOptimalBundleTool(s BundleSolver) *ComputeOptimalBundleTool {
 
 func (t *ComputeOptimalBundleTool) Name() string { return ToolComputeOptimalBundleAndCoupon }
 func (t *ComputeOptimalBundleTool) Description() string {
-	return "Deterministically compute the optimal in-stock product bundle and best applicable coupon within a budget, rating floor, and avoid-keyword constraints."
+	return "Deterministically compute the optimal in-stock product bundle and best applicable coupon across full categories within budget, min_rating, and avoid_keywords (review/catalog) constraints. Pass category_id directly for each slot—do NOT pre-filter categories via RAG into candidate_product_ids unless the user explicitly requires a specific product_id (e.g. prod-036). Pass returned lines, coupon_code, budget, min_rating, and avoid_keywords verbatim to propose_place_order."
 }
 func (t *ComputeOptimalBundleTool) AllowedRoles() []string { return []string{RoleCustomer} }
 func (t *ComputeOptimalBundleTool) IsReadOnly() bool       { return true }

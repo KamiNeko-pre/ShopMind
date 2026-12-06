@@ -4,7 +4,11 @@ param(
     [int]$S2Concurrency = 100,
     [int]$S3Pairs = 50,
     [int]$S4Rounds = 10,
-    [string]$OutPath = ""
+    [string]$OutPath = "",
+    [int]$PgBaselinePort = 15432,
+    [int]$PgFixedPort = 15433,
+    [int]$RedisBaselinePort = 16379,
+    [int]$RedisFixedPort = 16380
 )
 
 $ErrorActionPreference = "Stop"
@@ -24,10 +28,7 @@ $PgFixedName = "e1-pg-fixed-$RunId"
 $RedisBaselineName = "e1-redis-baseline-$RunId"
 $RedisFixedName = "e1-redis-fixed-$RunId"
 
-$PgBaselinePort = 15432
-$PgFixedPort = 15433
-$RedisBaselinePort = 16379
-$RedisFixedPort = 16380
+# Ports are configurable via script parameters (defaults: 15432/15433/16379/16380).
 $ApiBaselinePort = 18888
 $GrpcBaselinePort = 18890
 $ApiFixedPort = 18889
