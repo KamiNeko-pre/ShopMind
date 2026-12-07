@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="title desc">
+  <title id="title">ShopMind 运行架构与事务护栏拓扑</title>
+  <desc id="desc">展示 React Web 客户端、Gin API 与 SSE 流式网关、有界 ReAct 运行时、PG16 混合检索与确定性求解器、PG 审批状态机以及 WebLens MCP 之间的调用与隔离边界。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2l7 3-7 3z" fill="#64748b"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2l7 3-7 3z" fill="#0f766e"/>
+    </marker>
+  </defs>
+
+  <rect x="0.75" y="0.75" width="1198.5" height="438.5" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+    <!-- Header & Legend -->
+    <text x="32" y="36" fill="#0f172a" font-size="15" font-weight="600">运行时边界与交易审批闭环</text>
+    <line x1="742" y1="31" x2="772" y2="31" stroke="#0f766e" stroke-width="2" stroke-dasharray="5 3"/>
+    <text x="780" y="35" fill="#475569" font-size="12.5">只读检索 / 确定性求解</text>
+    <line x1="936" y1="31" x2="966" y2="31" stroke="#64748b" stroke-width="1.8"/>
+    <text x="974" y="35" fill="#475569" font-size="12.5">提案挂起 / 审批事务落库</text>
+    <path d="M32 52h1136" stroke="#f1f5f9" stroke-width="1.5"/>
+
+    <!-- Group Background: ShopMind Go Backend -->
+    <rect x="210" y="68" width="762" height="342" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-dasharray="4 4"/>
+    <text x="228" y="90" fill="#64748b" font-size="11.5" font-weight="600" font-family="ui-monospace,Consolas,monospace">ShopMind Backend (Go 1.26 · Gin + gRPC)</text>
+
+    <!-- Left: React 18 Frontend -->
+    <rect x="24" y="158" width="152" height="156" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="100" y="186" text-anchor="middle" fill="#0f766e" font-size="11.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">React 18 Web</text>
+    <text x="100" y="210" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="700">双端交互界面</text>
+    <text x="100" y="236" text-anchor="middle" fill="#475569" font-size="12">C 端导购 SSE 抽屉</text>
+    <text x="100" y="256" text-anchor="middle" fill="#475569" font-size="12">下单 / 409 平替卡片</text>
+    <text x="100" y="276" text-anchor="middle" fill="#475569" font-size="12">B 端 /admin 审批台</text>
+    <text x="100" y="296" text-anchor="middle" fill="#64748b" font-size="11.5">步级 Trace 瀑布流</text>
+
+    <!-- Node 1: Gin SSE & Proposal Gateway -->
+    <rect x="228" y="164" width="160" height="144" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.8"/>
+    <text x="308" y="191" text-anchor="middle" fill="#0f766e" font-size="11.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">HTTP / SSE :8888</text>
+    <text x="308" y="215" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="700">流式与审批入口</text>
+    <text x="308" y="240" text-anchor="middle" fill="#475569" font-size="12">JWT 角色鉴权与限流</text>
+    <text x="308" y="261" text-anchor="middle" fill="#475569" font-size="12">断连 Context 即时取消</text>
+    <text x="308" y="282" text-anchor="middle" fill="#475569" font-size="12">Confirm / Reject 幂等键</text>
+
+    <!-- Node 2: Bounded ReAct Loop (Top Center) -->
+    <rect x="428" y="106" width="234" height="122" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+    <text x="545" y="132" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">agent/loop + pkg/llm</text>
+    <text x="545" y="156" text-anchor="middle" fill="#0f172a" font-size="14.5" font-weight="700">有界 ReAct 与模型容灾</text>
+    <text x="545" y="180" text-anchor="middle" fill="#475569" font-size="12">maxSteps=8 · 重复熔断 · Schema 重试</text>
+    <text x="545" y="201" text-anchor="middle" fill="#475569" font-size="12">角色工具裁剪 · XML 非信源标签隔离</text>
+    <text x="545" y="220" text-anchor="middle" fill="#64748b" font-size="11.5">首包前 429/5xx 切备 · 首包后禁静默切备</text>
+
+    <!-- Node 3: Read-Only & Deterministic Tools (Top Right) -->
+    <rect x="700" y="106" width="252" height="122" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.4"/>
+    <text x="826" y="132" text-anchor="middle" fill="#0f766e" font-size="11.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">rag + solver + mcp client</text>
+    <text x="826" y="156" text-anchor="middle" fill="#0f172a" font-size="14.5" font-weight="700">只读检索与确定性求解</text>
+    <text x="826" y="180" text-anchor="middle" fill="#475569" font-size="12">PG16 HNSW + Selective GIN RRF 融合</text>
+    <text x="826" y="201" text-anchor="middle" fill="#475569" font-size="12">多阶梯满减券组合求解 + 实时库存核验</text>
+    <text x="826" y="220" text-anchor="middle" fill="#64748b" font-size="11.5">模型零写权限：写意图仅产出待审提案</text>
+
+    <!-- Node 4: PG HITL Approval State Machine (Bottom Center-Right) -->
+    <rect x="428" y="268" width="524" height="122" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4"/>
+    <text x="690" y="294" text-anchor="middle" fill="#0f766e" font-size="11.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">agent/service + order/payment RunInTx (ACID)</text>
+    <text x="690" y="318" text-anchor="middle" fill="#0f172a" font-size="14.5" font-weight="700">PG 审批状态机、多表固定锁序与 409 自动平替</text>
+    <text x="690" y="342" text-anchor="middle" fill="#334155" font-size="12.5">ActionProposal（订单快照 + TTL）→ 锁序 orders → reservations → products(ID 升序) → coupons → refunds</text>
+    <text x="690" y="364" text-anchor="middle" fill="#475569" font-size="12">锁后复核状态漂移 &amp; 幂等键原子提交 · 买前确认遇 409 INSUFFICIENT_STOCK 自动按预算/口碑重规划备选提案</text>
+
+    <!-- Right Outside Stack: PostgreSQL 16 + Redis 7.4 -->
+    <rect x="1008" y="268" width="166" height="122" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="1091" y="298" text-anchor="middle" fill="#0f172a" font-size="14.5" font-weight="700">PG16 + Redis 7.4</text>
+    <text x="1091" y="324" text-anchor="middle" fill="#475569" font-size="12">pgvector HNSW + GIN</text>
+    <text x="1091" y="345" text-anchor="middle" fill="#475569" font-size="12">订单 / 退款 / 提案账本</text>
+    <text x="1091" y="366" text-anchor="middle" fill="#64748b" font-size="11.5">Trace 持久化 · 缓存限流</text>
+
+    <!-- Right Outside Stack: WebLens MCP -->
+    <rect x="1008" y="106" width="166" height="122" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.4"/>
+    <text x="1091" y="136" text-anchor="middle" fill="#0f766e" font-size="11.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">WebLens MCP</text>
+    <text x="1091" y="160" text-anchor="middle" fill="#0f172a" font-size="14.5" font-weight="700">外部比价取证</text>
+    <text x="1091" y="185" text-anchor="middle" fill="#475569" font-size="12">POST /mcp/v3 只读抓取</text>
+    <text x="1091" y="206" text-anchor="middle" fill="#64748b" font-size="11.5">HTML 净化 + 证据溯源</text>
+
+    <!-- Arrows -->
+    <!-- Web <-> Gin -->
+    <path d="M178 236h44" stroke="#64748b" stroke-width="1.8" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <text x="200" y="226" text-anchor="middle" fill="#64748b" font-size="10.5" font-family="ui-monospace,Consolas,monospace">SSE</text>
+
+    <!-- Gin -> ReAct Loop -->
+    <path d="M388 200h34" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#arrowGreen)"/>
+
+    <!-- Gin -> HITL Confirm -->
+    <path d="M308 308v24h114" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+    <text x="364" y="350" text-anchor="middle" fill="#64748b" font-size="11">人工确认 / 审批</text>
+
+    <!-- Loop <-> ReadOnly Tools -->
+    <path d="M664 167h30" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="5 3" marker-start="url(#arrowGreen)" marker-end="url(#arrowGreen)"/>
+
+    <!-- Loop -> HITL Proposal Persist -->
+    <path d="M545 228v34" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+    <text x="596" y="250" text-anchor="middle" fill="#64748b" font-size="11">仅落盘提案</text>
+
+    <!-- Tools -> WebLens MCP -->
+    <path d="M954 167h48" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="5 3" marker-start="url(#arrowGreen)" marker-end="url(#arrowGreen)"/>
+
+    <!-- Tools -> PG16 Read -->
+    <path d="M888 228v34" fill="none" stroke="#0f766e" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrowGreen)"/>
+    <text x="920" y="250" text-anchor="middle" fill="#0f766e" font-size="10.5">只读查询</text>
+
+    <!-- HITL -> PG16 + Redis -->
+    <path d="M954 329h48" stroke="#64748b" stroke-width="1.8" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <text x="978" y="319" text-anchor="middle" fill="#64748b" font-size="10.5" font-family="ui-monospace,Consolas,monospace">TX</text>
+  </g>
+</svg>
