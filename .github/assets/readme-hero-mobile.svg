@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="380" viewBox="0 0 640 380" role="img" aria-labelledby="title">
-  <title id="title">ShopMind — 面向电商选品凑单与售后风控的 Go 交易 Agent 系统</title>
+  <title id="title">ShopMind — 会算账、守底线的开源电商 AI 导购与交易助手</title>
   <defs>
     <linearGradient id="heroBgm" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0e1726"/>
@@ -12,18 +12,17 @@
   <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
     <path d="M36 34h18v18H36zM49 43h14" fill="none" stroke="#34d399" stroke-width="2.4"/>
     <path d="M60 34l14 4v9c0 5-6 8-14 10" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="88" y="48" fill="#94a3b8" font-size="13" font-weight="600" letter-spacing="0.8" font-family="ui-monospace,Consolas,monospace">TRANSACTIONAL COMMERCE AGENT</text>
+    <text x="88" y="48" fill="#94a3b8" font-size="13" font-weight="600" letter-spacing="0.8" font-family="ui-monospace,Consolas,monospace">OPEN-SOURCE COMMERCE AI AGENT</text>
 
-    <text x="34" y="122" fill="#f8fafc" font-size="56" font-weight="700" letter-spacing="-2">ShopMind</text>
-    <text x="36" y="166" fill="#e2e8f0" font-size="21" font-weight="600">电商选品凑单与售后风控 Go 交易 Agent</text>
-    <text x="36" y="198" fill="#94a3b8" font-size="14.5">确定性算券 · 409 平替 · 读写隔离 · PG 审批状态机</text>
+    <text x="34" y="120" fill="#f8fafc" font-size="56" font-weight="700" letter-spacing="-2">ShopMind</text>
+    <text x="36" y="164" fill="#e2e8f0" font-size="21" font-weight="600">会算账、守底线的电商 AI 导购与交易助手</text>
+    <text x="36" y="196" fill="#94a3b8" font-size="14.5">精准凑单算券 · 抢光自动换平替 · 退款补券人工把关</text>
 
-    <rect x="36" y="224" width="568" height="122" rx="8" fill="#08121a" stroke="#223e49"/>
-    <text x="52" y="250" fill="#34d399" font-size="12.5" font-family="ui-monospace,Consolas,monospace">propose_place_order  ·  pending_approval (0 direct write)</text>
-    <path d="M52 262h536" stroke="#162b36"/>
-    <text x="52" y="286" fill="#f1f5f9" font-size="12.5" font-family="ui-monospace,Consolas,monospace">guard_overhead: P50 7.75 ms / P95 11.79 ms</text>
-    <text x="52" y="308" fill="#38bdf8" font-size="12.5" font-family="ui-monospace,Consolas,monospace">409 stock race auto-replan: 20/20 (100%) · 0 oversell</text>
-    <text x="52" y="332" fill="#94a3b8" font-size="12">未审批直写 94 笔  ──▶  </text>
-    <text x="192" y="332" fill="#34d399" font-size="12" font-weight="600">0 笔（留出完成率 99.29%）</text>
+    <rect x="36" y="220" width="568" height="128" rx="9" fill="#09131c" stroke="#23414d"/>
+    <text x="52" y="246" fill="#34d399" font-size="13" font-weight="600">最优满减下单卡片（待买家确认）</text>
+    <path d="M52 258h536" stroke="#162b36"/>
+    <text x="52" y="282" fill="#f1f5f9" font-size="13">降噪耳机 + 无线鼠标 · 避开续航差评 · 自动满 $200 减 $45</text>
+    <text x="52" y="306" fill="#38bdf8" font-size="13" font-weight="600">实付 $294.98（未确认前绝不直接建单）</text>
+    <text x="52" y="332" fill="#94a3b8" font-size="12">最后一件被抢光自动换平替 · 退单发券自动转商家 /admin 审批</text>
   </g>
 </svg>

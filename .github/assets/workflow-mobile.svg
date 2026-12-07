@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="620" viewBox="0 0 640 620" role="img" aria-labelledby="title">
+  <title id="title">ShopMind 三大核心痛点与交互闭环（移动端）</title>
+  <rect x="0.75" y="0.75" width="638.5" height="618.5" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+    <text x="28" y="38" fill="#0f172a" font-size="18.5" font-weight="700">三大核心体验闭环</text>
+
+    <rect x="24" y="58" width="592" height="166" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="44" y="86" fill="#047857" font-size="13" font-weight="700">1. 买前选品凑单 · 告别 AI 心算满减翻车</text>
+    <text x="44" y="114" fill="#334155" font-size="14.5">• 混合检索精确 SKU、评论避坑信号与满减券规则</text>
+    <text x="44" y="142" fill="#334155" font-size="14.5">• Go 求解器确定性算价并核验库存，拒绝幻觉报价</text>
+    <text x="44" y="170" fill="#0f766e" font-size="14.5" font-weight="600">• 弹出下单确认卡片，买家确认后才真正建单</text>
+    <text x="44" y="200" fill="#64748b" font-size="13">所见即所得，价格与满减完全可信</text>
+
+    <rect x="24" y="240" width="592" height="166" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="44" y="268" fill="#1d4ed8" font-size="13" font-weight="700">2. 并发缺货平替 · 最后一件被抢光原地换方案</text>
+    <text x="44" y="296" fill="#334155" font-size="14.5">• 确认下单遇库存不足（409）安全结束旧提案</text>
+    <text x="44" y="324" fill="#334155" font-size="14.5">• 保留原预算、评分与避雷条件自动重算平替组合</text>
+    <text x="44" y="352" fill="#1d4ed8" font-size="14.5" font-weight="600">• 卡片原地切换为平替方案，二次确认即可成交</text>
+    <text x="44" y="382" fill="#64748b" font-size="13">不超卖、不中断对话，无缝挽回下单</text>
+
+    <rect x="24" y="422" width="592" height="174" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="44" y="450" fill="#b45309" font-size="13" font-weight="700">3. 售后审批风控 · 防越权退款与恶意注入发券</text>
+    <text x="44" y="478" fill="#334155" font-size="14.5">• 模型零直接写库权限，退单/补券只生成待审提案</text>
+    <text x="44" y="506" fill="#334155" font-size="14.5">• 推送商家 /admin 审批台，展示订单快照与执行轨迹</text>
+    <text x="44" y="534" fill="#b45309" font-size="14.5" font-weight="600">• 审批时复核状态漂移并做幂等校验，杜绝重复退款</text>
+    <text x="44" y="564" fill="#64748b" font-size="13">支持对接 WebLens MCP 抓取外部比价页面取证</text>
+  </g>
+</svg>

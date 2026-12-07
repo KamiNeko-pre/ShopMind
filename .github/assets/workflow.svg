@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="330" viewBox="0 0 1200 330" role="img" aria-labelledby="title desc">
+  <title id="title">ShopMind 三大核心痛点与交互闭环</title>
+  <desc id="desc">可视化展示 ShopMind 如何解决电商 AI 导购中的算券凑单、缺货平替与售后风控三大痛点。</desc>
+  <rect x="0.75" y="0.75" width="1198.5" height="328.5" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+    <text x="32" y="36" fill="#0f172a" font-size="15.5" font-weight="700">从「会聊天」到「敢下单、敢售后」：三大核心体验闭环</text>
+    <path d="M32 52h1136" stroke="#f1f5f9" stroke-width="1.5"/>
+
+    <!-- Card 1: Smart Bundle & Coupon -->
+    <rect x="32" y="72" width="360" height="232" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+    <rect x="52" y="92" width="84" height="24" rx="12" fill="#ecfdf5" stroke="#a7f3d0"/>
+    <text x="94" y="108" text-anchor="middle" fill="#047857" font-size="12" font-weight="700">买前选品凑单</text>
+    <text x="52" y="142" fill="#0f172a" font-size="16" font-weight="700">告别 AI 心算满减翻车</text>
+    <text x="52" y="168" fill="#64748b" font-size="12.5">痛点：模型容易编造价格、忽略差评雷区</text>
+    <path d="M52 184h320" stroke="#e2e8f0"/>
+    <text x="52" y="208" fill="#334155" font-size="13">1. 混合检索精确型号、商品口碑与满减券规则</text>
+    <text x="52" y="232" fill="#334155" font-size="13">2. 后端 Go 求解器确定性算价并核验实时库存</text>
+    <text x="52" y="256" fill="#0f766e" font-size="13" font-weight="600">3. 弹出清晰下单卡片，点确认后才真正创建订单</text>
+    <text x="52" y="286" fill="#64748b" font-size="11.5">价格、券额、库存 100% 由后端服务实算</text>
+
+    <!-- Card 2: 409 Auto-Replan -->
+    <rect x="420" y="72" width="360" height="232" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+    <rect x="440" y="92" width="96" height="24" rx="12" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="488" y="108" text-anchor="middle" fill="#1d4ed8" font-size="12" font-weight="700">并发缺货平替</text>
+    <text x="440" y="142" fill="#0f172a" font-size="16" font-weight="700">最后一件被抢光，原地换平替</text>
+    <text x="440" y="168" fill="#64748b" font-size="12.5">痛点：下单报错中断，用户只能重新描述需求</text>
+    <path d="M440 184h320" stroke="#e2e8f0"/>
+    <text x="440" y="208" fill="#334155" font-size="13">1. 确认时遇库存不足（409）安全回滚旧提案</text>
+    <text x="440" y="232" fill="#334155" font-size="13">2. 自动沿原预算、评分与避雷条件重算备选组合</text>
+    <text x="440" y="256" fill="#1d4ed8" font-size="13" font-weight="600">3. 卡片原地切换为平替方案，买家二次确认下单</text>
+    <text x="440" y="286" fill="#64748b" font-size="11.5">防超卖、零库存预占泄漏，无缝恢复转化</text>
+
+    <!-- Card 3: HITL Merchant Approval -->
+    <rect x="808" y="72" width="360" height="232" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+    <rect x="828" y="92" width="96" height="24" rx="12" fill="#fef3c7" stroke="#fde68a"/>
+    <text x="876" y="108" text-anchor="middle" fill="#b45309" font-size="12" font-weight="700">售后审批风控</text>
+    <text x="828" y="142" fill="#0f172a" font-size="16" font-weight="700">防越权退款、防恶意注入发券</text>
+    <text x="828" y="168" fill="#64748b" font-size="12.5">痛点：模型可能被评论或比价网页诱导误写库</text>
+    <path d="M828 184h320" stroke="#e2e8f0"/>
+    <text x="828" y="208" fill="#334155" font-size="13">1. 模型零直写权限，退款/补券只落盘待审提案</text>
+    <text x="828" y="232" fill="#334155" font-size="13">2. 推送至商家 /admin 审批台，展示订单快照与轨迹</text>
+    <text x="828" y="256" fill="#b45309" font-size="13" font-weight="600">3. 审批前复核订单状态是否漂移，幂等防重复退款</text>
+    <text x="828" y="286" fill="#64748b" font-size="11.5">支持接入 WebLens MCP 抓取外部比价证据</text>
+  </g>
+</svg>
