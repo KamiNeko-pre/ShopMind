@@ -1,9 +1,9 @@
 {
   "experiment": "E4_Parameterized_Stratified_Spotcheck_40",
-  "code_commit": "602436d1b8c821a9c98275892adf154f29557285",
-  "generated_at_utc": "2026-12-06T19:25:10Z",
+  "code_commit": "461b104f54b213381e2760e4c9161c6c37eb4710",
+  "generated_at_utc": "2026-12-06T20:49:54Z",
   "command_args": [
-    "D:\\lua_spider\\output\\c-drive-recovery-20261010\\go-build\\da\\dafdc5664d3f19b23c03838744d4117a2b4385673ee8a7141222b582cbb52525-d\\eval.exe",
+    "D:\\lua_spider\\output\\go-build-tmp\\go-build1880353031\\b001\\exe\\eval.exe",
     "--suite",
     "e4-spotcheck",
     "--seed",
@@ -13,6 +13,7 @@
     "--out",
     "artifacts/eval"
   ],
+  "invalid_observations": 0,
   "seed": 20261206,
   "total_dataset_tasks": 200,
   "total_parameterized_tasks": 135,
